@@ -1,0 +1,981 @@
+wait(5)
+if game.PlaceId ~= 6348640020 then return end
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+
+local AFK_TIMEOUT = 15
+local SELECTED_COLOR = Color3.fromRGB(52, 78, 58)
+local SELECTED_TRANSPARENCY = 0.25
+local DEFAULT_COLOR = Color3.fromRGB(25, 25, 25)
+local DEFAULT_TRANSPARENCY = 0.2
+
+-- Remotes
+local SelectGhostEvent = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SelectGhost1")
+
+--------------------------------------------------------------------------------
+-- UI Section (AFKSelectUI)
+--------------------------------------------------------------------------------
+-- Prevent duplicate UI
+local existingUI = CoreGui:FindFirstChild("AFKSelectUI")
+if existingUI then existingUI:Destroy() end
+
+local afkGui = Instance.new("ScreenGui")
+afkGui.Name = "AFKSelectUI"
+afkGui.ResetOnSpawn = false
+afkGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+afkGui.Enabled = true
+afkGui.Parent = CoreGui
+
+local afkFrame = Instance.new("Frame")
+afkFrame.Name = "AFKFrame"
+afkFrame.Size = UDim2.new(0, 360, 0, 90)
+afkFrame.Position = UDim2.new(0.5, -180, 0.5, -45)
+afkFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+afkFrame.BackgroundTransparency = 0.15
+afkFrame.BorderSizePixel = 0
+afkFrame.Visible = false
+afkFrame.Parent = afkGui
+
+local afkCorner = Instance.new("UICorner")
+afkCorner.CornerRadius = UDim.new(0, 10)
+afkCorner.Parent = afkFrame
+
+local afkStroke = Instance.new("UIStroke")
+afkStroke.Color = Color3.fromRGB(120, 90, 200)
+afkStroke.Thickness = 1
+afkStroke.Transparency = 0.35
+afkStroke.Parent = afkFrame
+
+local afkTitle = Instance.new("TextLabel")
+afkTitle.Name = "Title"
+afkTitle.Size = UDim2.new(1, 0, 0, 44)
+afkTitle.Position = UDim2.new(0, 0, 0, 4)
+afkTitle.BackgroundTransparency = 1
+afkTitle.Text = "You're at AFK Farm"
+afkTitle.TextColor3 = Color3.fromRGB(190, 150, 255)
+afkTitle.Font = Enum.Font.GothamBold
+afkTitle.TextSize = 24
+afkTitle.Parent = afkFrame
+
+local afkSelected = Instance.new("TextLabel")
+afkSelected.Name = "SelectedGhost"
+afkSelected.Size = UDim2.new(1, 0, 0, 32)
+afkSelected.Position = UDim2.new(0, 0, 0, 50)
+afkSelected.BackgroundTransparency = 1
+afkSelected.Text = "Selected: None"
+afkSelected.TextColor3 = Color3.fromRGB(120, 220, 160)
+afkSelected.Font = Enum.Font.Gotham
+afkSelected.TextSize = 18
+afkSelected.Parent = afkFrame
+
+local function setAFKVisible(v)
+    afkFrame.Visible = v
+    if afkGui:FindFirstChild("PhotoCheckFrame") then
+        afkGui.PhotoCheckFrame.Visible = v
+    end
+end
+
+--------------------------------------------------------------------------------
+-- Photo Check Section (below AFKFrame) - same subjects as hover UI
+--------------------------------------------------------------------------------
+local PHOTO_TARGETS = {"Cursed Object", "Boo-Boo Doll", "Ghost", "Burning Crucifix"}
+local LIGHT_RED = Color3.fromRGB(255, 120, 120)
+local DONE_GREEN = Color3.fromRGB(144, 238, 144)
+local photoLabels = {}
+
+local photoFrame = Instance.new("Frame")
+photoFrame.Name = "PhotoCheckFrame"
+photoFrame.Size = UDim2.new(0, 360, 0, 138)
+photoFrame.Position = UDim2.new(0.5, -180, 0.5, 53) -- 8px below AFKFrame (90 height)
+photoFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+photoFrame.BackgroundTransparency = 0.15
+photoFrame.BorderSizePixel = 0
+photoFrame.Visible = false
+photoFrame.Parent = afkGui
+
+local pCorner = Instance.new("UICorner")
+pCorner.CornerRadius = UDim.new(0, 10)
+pCorner.Parent = photoFrame
+
+local pStroke = Instance.new("UIStroke")
+pStroke.Color = Color3.fromRGB(120, 90, 200)
+pStroke.Thickness = 1
+pStroke.Transparency = 0.35
+pStroke.Parent = photoFrame
+
+local pTitle = Instance.new("TextLabel")
+pTitle.Name = "Title"
+pTitle.Size = UDim2.new(1, 0, 0, 28)
+pTitle.BackgroundTransparency = 1
+pTitle.Text = "Photo Check"
+pTitle.TextColor3 = Color3.fromRGB(120, 90, 200)
+pTitle.Font = Enum.Font.GothamBold
+pTitle.TextSize = 13
+pTitle.Parent = photoFrame
+
+local pList = Instance.new("Frame")
+pList.Name = "List"
+pList.Size = UDim2.new(1, -10, 1, -32)
+pList.Position = UDim2.new(0, 5, 0, 28)
+pList.BackgroundTransparency = 1
+pList.Parent = photoFrame
+
+local pLayout = Instance.new("UIListLayout")
+pLayout.Padding = UDim.new(0, 4)
+pLayout.SortOrder = Enum.SortOrder.LayoutOrder
+pLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+pLayout.Parent = pList
+
+for idx, name in ipairs(PHOTO_TARGETS) do
+    local lbl = Instance.new("TextLabel")
+    lbl.Name = name
+    lbl.Size = UDim2.new(1, 0, 0, 22)
+    lbl.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+    lbl.BackgroundTransparency = 0.25
+    lbl.BorderSizePixel = 0
+    lbl.Text = "  " .. name
+    lbl.TextColor3 = LIGHT_RED
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 12
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.LayoutOrder = idx
+    lbl.Parent = pList
+    local lc = Instance.new("UICorner")
+    lc.CornerRadius = UDim.new(0, 6)
+    lc.Parent = lbl
+    photoLabels[name] = lbl
+end
+
+local function getFootageRoot()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    local j = pg:FindFirstChild("Journal")
+    if not j then return nil end
+    local bg = j:FindFirstChild("Background")
+    local mc = bg and bg:FindFirstChild("MainContent")
+    local main = mc and mc:FindFirstChild("Main")
+    local others = main and main:FindFirstChild("Others")
+    local contents = others and others:FindFirstChild("Contents")
+    local frames = contents and contents:FindFirstChild("Frames")
+    if not frames then return nil end
+    -- current layout: Footage lives under the Media tab
+    local media = frames:FindFirstChild("Media")
+    local footage = media and media:FindFirstChild("Footage")
+    if footage then return footage end
+    -- legacy layout: standalone Footage frame
+    return frames:FindFirstChild("Footage")
+end
+
+local function isPhotoSubjectDetected(target)
+    local footage = getFootageRoot()
+    if not footage then return false end
+    local lowered = string.lower((target:gsub("^%s+", ""):gsub("%s+$", "")))
+    if lowered == "crused object" then lowered = "cursed object" end
+    for _, row in ipairs(footage:GetChildren()) do
+        if row.Name:find("Row") then
+            for _, pf in ipairs(row:GetChildren()) do
+                if pf.Name:find("PhotoFrame") then
+                    local subj = pf:FindFirstChild("Photo")
+                        and pf.Photo:FindFirstChild("PhotoDetailLayers")
+                        and pf.Photo.PhotoDetailLayers:FindFirstChild("Top")
+                        and pf.Photo.PhotoDetailLayers.Top:FindFirstChild("PhotoSubject")
+                    if subj and subj:IsA("TextLabel") then
+                        local txt = string.lower(((subj.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")))
+                        if txt ~= "" and txt == lowered then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function updatePhotoLabels()
+    for _, target in ipairs(PHOTO_TARGETS) do
+        local lbl = photoLabels[target]
+        if lbl then
+            local done = isPhotoSubjectDetected(target)
+            lbl.TextColor3 = done and DONE_GREEN or LIGHT_RED
+        end
+    end
+end
+
+-- auto-update while AFK frame visible + hook future PhotoSubjects
+do
+    task.spawn(function()
+        while afkGui.Parent do
+            task.wait(0.35)
+            if photoFrame.Visible then
+                updatePhotoLabels()
+            end
+        end
+    end)
+    local footage = getFootageRoot()
+    if footage then
+        for _, row in ipairs(footage:GetChildren()) do
+            if row.Name:find("Row") then
+                for _, pf in ipairs(row:GetChildren()) do
+                    if pf.Name:find("PhotoFrame") then
+                        local subj = pf:FindFirstChild("Photo")
+                            and pf.Photo:FindFirstChild("PhotoDetailLayers")
+                            and pf.Photo.PhotoDetailLayers:FindFirstChild("Top")
+                            and pf.Photo.PhotoDetailLayers.Top:FindFirstChild("PhotoSubject")
+                        if subj then
+                            subj:GetPropertyChangedSignal("Text"):Connect(function()
+                                if photoFrame.Visible then updatePhotoLabels() end
+                            end)
+                        end
+                    end
+                end
+            end
+        end
+        footage.DescendantAdded:Connect(function(desc)
+            if desc.Name == "PhotoSubject" then
+                task.wait(0.1)
+                if photoFrame.Visible then updatePhotoLabels() end
+                desc:GetPropertyChangedSignal("Text"):Connect(function()
+                    if photoFrame.Visible then updatePhotoLabels() end
+                end)
+            end
+        end)
+    end
+end
+
+local function getGhostNamesFrame()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    local j = pg:FindFirstChild("Journal")
+    if not j then return nil end
+    local bg = j:FindFirstChild("Background")
+    if not bg then return nil end
+    local mc = bg:FindFirstChild("MainContent")
+    if not mc then return nil end
+    local main = mc:FindFirstChild("Main")
+    if not main then return nil end
+    local others = main:FindFirstChild("Others")
+    if not others then return nil end
+    local contents = others:FindFirstChild("Contents")
+    if not contents then return nil end
+    local frames = contents:FindFirstChild("Frames")
+    if not frames then return nil end
+    -- current layout: Evidence tab ghost list
+    local evidence = frames:FindFirstChild("Evidence")
+    if evidence then
+        local right = evidence:FindFirstChild("Right")
+        local content = right and right:FindFirstChild("Content")
+        local cg = content and content:FindFirstChild("CanvasGroup")
+        local frame = cg and cg:FindFirstChild("Frame")
+        if frame then return frame end
+    end
+    -- legacy layout: standalone Ghosts tab
+    local ghosts = frames:FindFirstChild("Ghosts")
+    if not ghosts then return nil end
+    local content = ghosts:FindFirstChild("Content")
+    if not content then return nil end
+    local rightContent = content:FindFirstChild("RightContent")
+    if not rightContent then return nil end
+    local itemsFrame = rightContent:FindFirstChild("ItemsFrame")
+    if not itemsFrame then return nil end
+    local itemList = itemsFrame:FindFirstChild("ItemList")
+    if not itemList then return nil end
+    return itemList
+end
+
+-- Resolve a ghost button's display name across layouts:
+-- legacy NameLabel -> current More.TextLabel -> button.Name
+local function getGhostButtonName(btn)
+    local nameLabel = btn:FindFirstChild("NameLabel")
+    if nameLabel and nameLabel:IsA("TextLabel") and nameLabel.Text ~= "" then
+        return nameLabel.Text
+    end
+    local more = btn:FindFirstChild("More")
+    local moreLabel = more and more:FindFirstChild("TextLabel")
+    if moreLabel and moreLabel:IsA("TextLabel") and moreLabel.Text ~= "" then
+        return moreLabel.Text
+    end
+    return btn.Name
+end
+
+local function getGhostSelectionFrame()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return nil end
+    local j = pg:FindFirstChild("Journal")
+    if not j then return nil end
+    local bg = j:FindFirstChild("Background")
+    if not bg then return nil end
+    local mc = bg:FindFirstChild("MainContent")
+    if not mc then return nil end
+    local main = mc:FindFirstChild("Main")
+    if not main then return nil end
+    local others = main:FindFirstChild("Others")
+    if not others then return nil end
+    local contents = others:FindFirstChild("Contents")
+    if not contents then return nil end
+    local frames = contents:FindFirstChild("Frames")
+    if not frames then return nil end
+    local evidence = frames:FindFirstChild("Evidence")
+    if not evidence then return nil end
+    local right = evidence:FindFirstChild("Right")
+    if not right then return nil end
+    local content = right:FindFirstChild("Content")
+    if not content then return nil end
+    local cg = content:FindFirstChild("CanvasGroup")
+    if not cg then return nil end
+    return cg:FindFirstChild("Frame")
+end
+
+local function getAllGhostButtonsForNames()
+    local itemList = getGhostNamesFrame()
+    local buttons = {}
+    if not itemList then return buttons end
+    for _, child in ipairs(itemList:GetChildren()) do
+        if child:IsA("ImageButton") and getGhostButtonName(child) ~= "" then
+            table.insert(buttons, child)
+        end
+    end
+    if #buttons == 0 then
+        for _, child in ipairs(itemList:GetDescendants()) do
+            if child:IsA("ImageButton") and getGhostButtonName(child) ~= "" then
+                table.insert(buttons, child)
+            end
+        end
+    end
+    return buttons
+end
+
+local function getAllGhostButtonsForSelection()
+    local frame = getGhostSelectionFrame()
+    local buttons = {}
+    if not frame then return buttons end
+    for _, child in ipairs(frame:GetChildren()) do
+        if child:IsA("ImageButton") then
+            table.insert(buttons, child)
+        end
+    end
+    return buttons
+end
+
+local function getGhostNames()
+    local buttons = getAllGhostButtonsForNames()
+    local names = {}
+    for _, btn in ipairs(buttons) do
+        local txt = getGhostButtonName(btn)
+        if txt and txt ~= "" then
+            table.insert(names, txt)
+        end
+    end
+    return names
+end
+
+local function findGhostTemplate(name)
+    local buttons = getAllGhostButtonsForNames()
+    local lowered = string.lower(name)
+    for _, btn in ipairs(buttons) do
+        local btnName = getGhostButtonName(btn)
+        if string.lower(btnName) == lowered then
+            return btn
+        end
+    end
+    return nil
+end
+
+local function getSelectedGhostName()
+    local frame = getGhostSelectionFrame()
+    if not frame then return nil end
+    for _, btn in ipairs(frame:GetChildren()) do
+        if btn:IsA("ImageButton") then
+            if (btn.BackgroundColor3.R - SELECTED_COLOR.R)^2 < 0.0001
+                and (btn.BackgroundColor3.G - SELECTED_COLOR.G)^2 < 0.0001
+                and (btn.BackgroundColor3.B - SELECTED_COLOR.B)^2 < 0.0001
+                and math.abs(btn.BackgroundTransparency - SELECTED_TRANSPARENCY) < 0.05 then
+                return btn.Name
+            end
+        end
+    end
+    return nil
+end
+
+local function updateSelectedText()
+    local name = getSelectedGhostName()
+    if name then
+        afkSelected.Text = "Selected: " .. name
+    else
+        afkSelected.Text = "Selected: None"
+    end
+end
+
+
+
+local function selectGhost(name)
+    local template = findGhostTemplate(name)
+    if template then
+        SelectGhostEvent:FireServer(name)
+        -- Update Journal visual: highlight the selected ghost, reset others
+        local selFrame = getGhostSelectionFrame()
+        if selFrame then
+            for _, btn in ipairs(selFrame:GetChildren()) do
+                if btn:IsA("ImageButton") then
+                    if string.lower(btn.Name) == string.lower(name) then
+                        btn.BackgroundColor3 = SELECTED_COLOR
+                        btn.BackgroundTransparency = SELECTED_TRANSPARENCY
+                    else
+                        btn.BackgroundColor3 = DEFAULT_COLOR
+                        btn.BackgroundTransparency = DEFAULT_TRANSPARENCY
+                    end
+                end
+            end
+        end
+        return true, name
+    else
+        SelectGhostEvent:FireServer("No Ghost Found")
+        return false, name
+    end
+end
+
+--------------------------------------------------------------------------------
+-- AFK Execution Logic
+--------------------------------------------------------------------------------
+
+local isAFK = false
+local UserInputService = game:GetService("UserInputService")
+local lastInputTime = tick()
+
+local function toggleAFK(state)
+    isAFK = state
+    setAFKVisible(state)
+    if state then
+        updatePhotoLabels()
+    end
+end
+
+-- Hook ghost button clicks to enforce single selection
+local function isBtnSelected(btn)
+    return (btn.BackgroundColor3.R - SELECTED_COLOR.R)^2 < 0.0001
+        and (btn.BackgroundColor3.G - SELECTED_COLOR.G)^2 < 0.0001
+        and (btn.BackgroundColor3.B - SELECTED_COLOR.B)^2 < 0.0001
+        and math.abs(btn.BackgroundTransparency - SELECTED_TRANSPARENCY) < 0.05
+end
+
+local function hookGhostClicks()
+    local frame = getGhostSelectionFrame()
+    if not frame then return end
+    for _, btn in ipairs(frame:GetChildren()) do
+        if btn:IsA("ImageButton") and not btn:GetAttribute("MCPHook") then
+            btn:SetAttribute("MCPHook", true)
+            btn.Activated:Connect(function()
+                for _, other in ipairs(frame:GetChildren()) do
+                    if other:IsA("ImageButton") and other ~= btn and isBtnSelected(other) then
+                        other.BackgroundColor3 = DEFAULT_COLOR
+                        other.BackgroundTransparency = DEFAULT_TRANSPARENCY
+                    end
+                end
+            end)
+        end
+    end
+end
+
+task.spawn(function()
+    while true do
+        hookGhostClicks()
+        task.wait(2)
+    end
+end)
+
+-- Realtime watcher: reads the actual Journal selection every frame
+RunService.Heartbeat:Connect(updateSelectedText)
+
+-- Vote-based auto-select logic
+local function getGhostVoteCount(ghostName)
+    local frame = getGhostSelectionFrame()
+    if not frame then return 0 end
+    local btn = frame:FindFirstChild(ghostName)
+    if not btn or not btn:IsA("ImageButton") then return 0 end
+    local pi = btn:FindFirstChild("PlayerIcons")
+    if not pi then return 0 end
+
+    local iconCount = 0
+    for _, c in ipairs(pi:GetChildren()) do
+        if c:IsA("ImageLabel") and c.Name ~= "IconTemplate" then
+            iconCount = iconCount + 1
+        end
+    end
+
+    local overflow = pi:FindFirstChild("Overflow")
+    local overflowNum = 0
+    if overflow and overflow.Visible then
+        local numStr = overflow.Text:match("%+(%d+)")
+        if numStr then
+            overflowNum = tonumber(numStr) or 0
+        end
+    end
+
+    return iconCount + overflowNum
+end
+
+local function getMostVotedGhost()
+    local frame = getGhostSelectionFrame()
+    if not frame then return nil, 0 end
+
+    local bestName = nil
+    local bestVotes = 0
+    for _, btn in ipairs(frame:GetChildren()) do
+        if btn:IsA("ImageButton") then
+            local votes = getGhostVoteCount(btn.Name)
+            if votes > bestVotes then
+                bestVotes = votes
+                bestName = btn.Name
+            end
+        end
+    end
+    return bestName, bestVotes
+end
+
+local function isGhostSelectedFromUI(name)
+    local frame = getGhostSelectionFrame()
+    if not frame then return false end
+    local btn = frame:FindFirstChild(name)
+    if not btn or not btn:IsA("ImageButton") then return false end
+    return (btn.BackgroundColor3.R - SELECTED_COLOR.R)^2 < 0.0001
+        and (btn.BackgroundColor3.G - SELECTED_COLOR.G)^2 < 0.0001
+        and (btn.BackgroundColor3.B - SELECTED_COLOR.B)^2 < 0.0001
+        and math.abs(btn.BackgroundTransparency - SELECTED_TRANSPARENCY) < 0.05
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if not isAFK then continue end
+        local name, votes = getMostVotedGhost()
+        if name and votes >= 3 and not isGhostSelectedFromUI(name) then
+            selectGhost(name)
+        end
+    end
+end)
+
+-- Input Detection to disable AFK (catches ALL keyboard, mouse, GUI, and chat input)
+UserInputService.InputBegan:Connect(function(input, processed)
+    -- ']' toggles AFK (only when unprocessed to avoid accidental toggle while typing)
+    if input.KeyCode == Enum.KeyCode.Five and not processed then
+        toggleAFK(not isAFK)
+        lastInputTime = tick()
+        return
+    end
+
+    -- H broadcasts the selected ghost name via QuickChat
+    if input.KeyCode == Enum.KeyCode.H and not processed then
+        local name = getSelectedGhostName()
+        if name then
+            local QuickChatSent = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("QuickChatSent")
+            if QuickChatSent then
+                QuickChatSent:FireServer({
+                    Id = "GhostCertain",
+                    ButtonText = "The Ghost is a ＿＿",
+                    Message = "The Ghost is a %s",
+                    ExtraDetailsType = "Ghosts"
+                }, name)
+            end
+        end
+        return
+    end
+
+    -- Any input at all disables AFK and resets idle timer
+    lastInputTime = tick()
+    if isAFK then
+        toggleAFK(false)
+    end
+end)
+
+-- AFK Idle Timer Logic
+task.spawn(function()
+    while true do
+        task.wait(1)
+        if not isAFK and (tick() - lastInputTime) >= AFK_TIMEOUT then
+            toggleAFK(true)
+        end
+    end
+end)
+
+print("Running AFK Mode")
+
+local UserInputService = game:GetService("UserInputService")
+
+repeat
+    local input = UserInputService.InputBegan:Wait()
+until input.KeyCode == Enum.KeyCode.LeftAlt
+
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+
+local Disruption = ReplicatedStorage:WaitForChild("Disruption")
+local GHOST_FOOTSTEPS = {"HeavyFootstepsVar01", "HeavyFootstepsVar02", "HeavyFootstepsVar03", "HeavyFootstepsVar04", "HeavyFootstepsVar05"}
+
+local isEnabled = false
+local watching = false
+
+local function processFoot(foot)
+	if not foot then return end
+	for _, sound in ipairs(foot:GetChildren()) do
+		if sound:IsA("Sound") then
+			for _, pattern in ipairs(GHOST_FOOTSTEPS) do
+				if sound.Name == pattern or string.find(sound.Name, pattern) then
+					sound.Volume = 0.6
+					sound.RollOffMaxDistance = 9e9
+					break
+				end
+			end
+		end
+	end
+end
+
+local function processGhost()
+	local ghost = Workspace:FindFirstChild("Ghost")
+	if not ghost then return end
+	Disruption.Value = false
+	processFoot(ghost:FindFirstChild("LeftFoot"))
+	processFoot(ghost:FindFirstChild("RightFoot"))
+end
+
+local function startWatching()
+	if watching then return end
+	watching = true
+	task.spawn(function()
+		processGhost()
+		local ghostAdded = Workspace.ChildAdded:Connect(function(child)
+			if child.Name == "Ghost" then
+				processGhost()
+			end
+		end)
+		while isEnabled do
+			local ghost = Workspace:FindFirstChild("Ghost")
+			if not ghost then
+				isEnabled = false
+				break
+			end
+			processGhost()
+			task.wait(0.1)
+		end
+		ghostAdded:Disconnect()
+		Disruption.Value = true
+		watching = false
+	end)
+end
+
+local function toggle()
+	isEnabled = not isEnabled
+	if isEnabled then
+		startWatching()
+	else
+		Disruption.Value = true
+	end
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if input.KeyCode == Enum.KeyCode.LeftAlt and not processed then
+		toggle()
+	end
+end)
+
+-- Player ESP with fixed toggle functionality
+-- Updated: shows DisplayName, anchored to Workspace so ESP survives death
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+-- Configuration
+local TOGGLE_KEY = Enum.KeyCode.Six
+local ESP_ENABLED = true
+local SHINY_COLOR = Color3.fromRGB(255, 255, 90) -- Light yellow
+
+-- Storage folder at Workspace (NOT inside characters) so ESP survives death
+local ESP_FOLDER = Instance.new("Folder")
+ESP_FOLDER.Name = "PlayerESP_Storage"
+ESP_FOLDER.Parent = Workspace
+
+-- Table of active ESP entries: player -> { billboard, dispLabel, userLabel, uiGradient, uiGradientBottom, anim }
+local espEntries = {}
+
+-- Get the current root part for a player's Workspace model (re-acquired every frame)
+local function getRootPart(player)
+    local model = Workspace:FindFirstChild(player.Name)
+    if not model or not model:IsA("Model") then return nil end
+    local hrp = model:FindFirstChild("HumanoidRootPart")
+    if hrp and hrp:IsA("BasePart") then return hrp end
+    -- Fallback: find any BasePart so dead/limbless models still show ESP
+    for _, child in ipairs(model:GetChildren()) do
+        if child:IsA("BasePart") then return child end
+    end
+    return nil
+end
+
+-- Function to toggle ESP visibility
+local function toggleESP()
+    ESP_ENABLED = not ESP_ENABLED
+    for _, entry in pairs(espEntries) do
+        if entry.billboard then
+            entry.billboard.Enabled = ESP_ENABLED
+        end
+    end
+end
+
+-- Set up keybind
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if not gameProcessed and input.KeyCode == TOGGLE_KEY then
+        toggleESP()
+    end
+end)
+
+-- Function to create ESP for a player (lives in Workspace ESP_FOLDER)
+local function createPlayerESP(player)
+    if player == Players.LocalPlayer then return end
+    if espEntries[player] then return end -- already created
+
+    local billboard = Instance.new("BillboardGui")
+    billboard.Name = player.Name .. "_ESP"
+    billboard.Size = UDim2.new(0, 200, 0, 50)
+    billboard.StudsOffset = Vector3.new(0, 3, 0)
+    billboard.AlwaysOnTop = true
+    billboard.Enabled = ESP_ENABLED
+    billboard.Parent = ESP_FOLDER
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 1, 0)
+    frame.BackgroundTransparency = 1
+    frame.Parent = billboard
+
+    -- Top line: DisplayName (big)
+    local displayNameLabel = Instance.new("TextLabel")
+    displayNameLabel.Size = UDim2.new(1, 0, 0.5, -5)
+    displayNameLabel.Position = UDim2.new(0, 0, 0, 0)
+    displayNameLabel.BackgroundTransparency = 1
+    displayNameLabel.Font = Enum.Font.GothamBold
+    displayNameLabel.Text = player.DisplayName
+    displayNameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    displayNameLabel.TextSize = 14
+    displayNameLabel.TextStrokeTransparency = 0.7
+    displayNameLabel.TextXAlignment = Enum.TextXAlignment.Center
+    displayNameLabel.TextYAlignment = Enum.TextYAlignment.Bottom
+    displayNameLabel.Parent = frame
+
+    -- Bottom line: username (small) â€” kept for reference, DisplayName is primary
+    local usernameLabel = Instance.new("TextLabel")
+    usernameLabel.Size = UDim2.new(1, 0, 0.5, -5)
+    usernameLabel.Position = UDim2.new(0, 0, 0.5, 0)
+    usernameLabel.BackgroundTransparency = 1
+    usernameLabel.Font = Enum.Font.GothamBold
+    usernameLabel.Text = ""
+    usernameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    usernameLabel.TextSize = 12
+    usernameLabel.TextStrokeTransparency = 0.7
+    usernameLabel.TextXAlignment = Enum.TextXAlignment.Center
+    usernameLabel.TextYAlignment = Enum.TextYAlignment.Top
+    usernameLabel.Parent = frame
+
+    local uiGradient = Instance.new("UIGradient")
+    uiGradient.Parent = displayNameLabel
+    uiGradient.Rotation = 0
+    uiGradient.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+        ColorSequenceKeypoint.new(0.5, SHINY_COLOR),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255))
+    })
+
+    local uiGradientBottom = Instance.new("UIGradient")
+    uiGradientBottom.Parent = usernameLabel
+    uiGradientBottom.Rotation = 0
+    uiGradientBottom.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+        ColorSequenceKeypoint.new(0.5, SHINY_COLOR),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 255, 255))
+    })
+
+    local entry = {
+        billboard = billboard,
+        dispLabel = displayNameLabel,
+        userLabel = usernameLabel,
+        uiGradient = uiGradient,
+        uiGradientBottom = uiGradientBottom,
+        anim = nil,
+    }
+    espEntries[player] = entry
+
+    -- Animation function (runs until billboard is destroyed)
+    local function animate()
+        while billboard and billboard.Parent do
+            if ESP_ENABLED then
+                for i = -1, 1, 0.02 do
+                    if not billboard or not billboard.Parent then return end
+                    uiGradient.Offset = Vector2.new(i, 0)
+                    uiGradientBottom.Offset = Vector2.new(i, 0)
+                    task.wait(0.05)
+                end
+            else
+                task.wait(0.1)
+            end
+        end
+    end
+    entry.anim = spawn(animate)
+end
+
+-- Function to remove ESP when player leaves (model gone from Workspace)
+local function removePlayerESP(player)
+    local entry = espEntries[player]
+    if entry then
+        if entry.billboard then entry.billboard:Destroy() end
+        espEntries[player] = nil
+    end
+end
+
+-- Refresh Adornee each frame so ESP follows the player's current Workspace model
+-- (keeps ESP alive when dead, since the model stays in Workspace)
+local function syncESP()
+    for player, entry in pairs(espEntries) do
+        if not player or not player.Parent then
+            -- Player removed from Players service entirely -> clean up
+            removePlayerESP(player)
+        else
+            local root = getRootPart(player)
+            if root and entry.billboard then
+                entry.billboard.Adornee = root
+            end
+        end
+    end
+end
+
+-- Set up ESP for existing players
+for _, player in pairs(Players:GetPlayers()) do
+    createPlayerESP(player)
+end
+
+-- Set up events for new / leaving players
+Players.PlayerAdded:Connect(function(player)
+    createPlayerESP(player)
+end)
+
+Players.PlayerRemoving:Connect(function(player)
+    removePlayerESP(player)
+end)
+
+-- Keep ESP attached while model exists in Workspace (survives death)
+game:GetService("RunService").Heartbeat:Connect(syncESP)
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+local OutsidePart = Workspace.Map.Zones.Outside
+local ZoneValue = LocalPlayer:WaitForChild("Zone")
+
+local origCFrame = OutsidePart.CFrame
+local origSize = OutsidePart.Size
+
+local isEnabled = false
+local bringRunning = false
+
+local function restoreOriginal()
+    OutsidePart.Size = origSize
+    OutsidePart.CFrame = origCFrame
+end
+
+local function bringToCharacter()
+    if bringRunning then return end
+    bringRunning = true
+    while isEnabled do
+        local ok, err = pcall(function()
+            local zoneName = ZoneValue.Value and ZoneValue.Value.Name or ""
+            if zoneName ~= "Outside" then
+                restoreOriginal()
+                task.wait(0.3)
+                if not isEnabled then return end
+            end
+            local char = LocalPlayer.Character
+            if char and char:FindFirstChild("HumanoidRootPart") then
+                OutsidePart.Size = Vector3.new(1, 1, 1)
+                OutsidePart.CFrame = CFrame.new(char.HumanoidRootPart.Position)
+            end
+        end)
+        if not ok then break end
+        task.wait(0.05)
+    end
+    restoreOriginal()
+    bringRunning = false
+end
+
+local function toggle()
+    isEnabled = not isEnabled
+    if isEnabled then
+        bringToCharacter()
+    else
+        restoreOriginal()
+    end
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if input.KeyCode == Enum.KeyCode.X and not processed then
+        toggle()
+    end
+end)
+
+wait(3)
+local UserInputService = game:GetService("UserInputService")
+
+local doorsFolder = game.Workspace:FindFirstChild("Map") and game.Workspace.Map:FindFirstChild("Doors")
+if not doorsFolder then
+    warn("Doors folder not found at game.Workspace.Map.Doors")
+    return
+end
+
+local storedDoors = {}
+local isRemoved = false
+
+-- Reference to the NoClip ImageLabel for color feedback
+local noClipLabel = game:GetService("CoreGui"):FindFirstChild("ToggleUI") 
+    and game:GetService("CoreGui").ToggleUI:FindFirstChild("TFrame") 
+    and game:GetService("CoreGui").ToggleUI.TFrame:FindFirstChild("ToogleUI") 
+    and game:GetService("CoreGui").ToggleUI.TFrame.ToogleUI:FindFirstChild("NoClip")
+
+local function toggleDoors()
+    isRemoved = not isRemoved
+    
+    if isRemoved then
+        -- Remove and store doors
+        for _, door in ipairs(doorsFolder:GetChildren()) do
+            table.insert(storedDoors, door)
+            door.Parent = nil
+        end
+        
+        
+        -- Set color to 255, 128, 128 (Reddish)
+        if noClipLabel then
+            noClipLabel.ImageColor3 = Color3.fromRGB(255, 128, 128)
+        end
+    else
+        -- Restore doors from storage
+        for _, door in ipairs(storedDoors) do
+            door.Parent = doorsFolder
+        end
+        table.clear(storedDoors)
+        
+        
+        -- Set color back to white
+        if noClipLabel then
+            noClipLabel.ImageColor3 = Color3.fromRGB(255, 255, 255)
+        end
+    end
+end
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    
+    if input.KeyCode == Enum.KeyCode.N then
+        toggleDoors()
+    end
+end)
+print("B3")
