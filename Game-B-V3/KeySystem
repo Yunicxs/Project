@@ -22,7 +22,7 @@ local LocalPlayer = Players.LocalPlayer
 --// =========================
 
 local CONFIG = {
-	Key = "Dev-873.01.25.@10",
+	Key = "Dev-873.01.25.@11",
 
 	FolderName = "InfiniteYields",
 	FileName = "Key.txt",
@@ -115,7 +115,7 @@ local function ExecuteMainScript()
 	--// =========================================
 
 	local Scripts = {
-	    [6348640020] = "https://raw.githubusercontent.com/Yunicxs/Project/refs/heads/main/Game-B-V5/Loaders.lua",
+	    [6348640020] = "https://raw.githubusercontent.com/Yunicxs/Project/refs/heads/main/Game-B-V3/tester/loader.lua", -- https://raw.githubusercontent.com/Yunicxs/Project/refs/heads/main/Game-B-V5/Loaders.lua"
 	    [6137321701] = "https://raw.githubusercontent.com/Yunicxs/Project/refs/heads/main/Game-B-V5/lb1",
 		}
 		
@@ -223,7 +223,7 @@ Subtitle.BackgroundTransparency = 1
 Subtitle.Position = UDim2.new(0, 20, 0, 45)
 Subtitle.Size = UDim2.new(1, -40, 0, 20)
 Subtitle.Font = Enum.Font.Gotham
-Subtitle.Text = "Private Script V4 (Beta) - Developer Only"
+Subtitle.Text = "Private Script V5 (Demo still on work) - Developer Only"
 Subtitle.TextSize = 13
 Subtitle.TextColor3 = Color3.fromRGB(180, 180, 180)
 Subtitle.TextXAlignment = Enum.TextXAlignment.Left
