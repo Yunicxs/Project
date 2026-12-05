@@ -1,0 +1,1567 @@
+if game.PlaceId ~= 6348640020 then return end
+
+wait(3)
+
+local Players = game:GetService("Players")
+local player = Players.LocalPlayer
+
+local BOOLS = { "DoubleStamina", "SanityTracker" }
+local CHECK_INTERVAL = 1 -- seconds between fallback re-scans (cheap, no FPS hit)
+
+local hooked = {} -- name -> { value = BoolValue, conn = RBXScriptConnection }
+
+local function ensure(name)
+	local value = player:FindFirstChild(name)
+	if not value or not value:IsA("BoolValue") then
+		return false
+	end
+
+	if value.Value ~= true then
+		value.Value = true
+	end
+
+	local entry = hooked[name]
+	if not entry or entry.value ~= value then
+		if entry and entry.conn then
+			entry.conn:Disconnect()
+		end
+		local conn = value.Changed:Connect(function()
+			if value.Value ~= true then
+				value.Value = true
+			end
+		end)
+		hooked[name] = { value = value, conn = conn }
+	end
+	return true
+end
+
+-- Initial pass (wait briefly for the values to replicate)
+for _, name in ipairs(BOOLS) do
+	local value = player:FindFirstChild(name) or player:WaitForChild(name, 5)
+	if value and value:IsA("BoolValue") then
+		ensure(name)
+	else
+		warn(("%s BoolValue not found on LocalPlayer"):format(name))
+	end
+end
+
+-- Safe background loop: catches values that were missing on load or got replaced.
+task.spawn(function()
+	while true do
+		task.wait(CHECK_INTERVAL)
+		for _, name in ipairs(BOOLS) do
+			ensure(name)
+		end
+	end
+end)
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+
+-- NightVision setup (same as mobile version)
+local function setupNightVision()
+    -- Set NightVision ownership to true
+    local NV = Player:FindFirstChild("NightVision")
+    if NV then
+        NV.Value = true
+    else
+        local newNV = Instance.new("BoolValue")
+        newNV.Name = "NightVision"
+        newNV.Value = true
+        newNV.Parent = Player
+    end
+
+    -- Remove the noLights challenge that blocks NV
+    local challenges = ReplicatedStorage:FindFirstChild("ActiveChallenges")
+    if challenges then
+        local noLights = challenges:FindFirstChild("noLights")
+        if noLights then
+            noLights:Destroy()
+        end
+    end
+
+    -- Enable the NVG battery GUI
+    local NVGBattery = PlayerGui:FindFirstChild("NVGBattery")
+    if NVGBattery then
+        NVGBattery.Enabled = true
+    end
+
+    -- Toggle NightVision value to force .Changed event
+    task.defer(function()
+        local nv = Player:FindFirstChild("NightVision")
+        if nv and nv.Value == true then
+            nv.Value = false
+            task.wait(0.1)
+            nv.Value = true
+        end
+    end)
+end
+
+local function protectAtmosphere()
+    local atmos = Lighting:FindFirstChildOfClass("Atmosphere")
+
+    local function onRemoved(instance)
+        if instance.ClassName == "Atmosphere" and not instance.Parent then
+            task.defer(function()
+                if not Lighting:FindFirstChildOfClass("Atmosphere") then
+                    local a = Instance.new("Atmosphere")
+                    a.Density = 0.3
+                    a.Offset = 0.25
+                    a.Color = Color3.fromRGB(199, 199, 199)
+                    a.Decay = Color3.fromRGB(92, 60, 43)
+                    a.Glare = 0
+                    a.Haze = 1
+                    a.Parent = Lighting
+                end
+            end)
+        end
+    end
+
+    if atmos then
+        pcall(function()
+            atmos.AncestryChanged:Connect(function(_, parent)
+                if not parent then onRemoved(atmos) end
+            end)
+        end)
+    end
+
+    -- Also watch for new Atmosphere instances being added (in case it recreated externally)
+    Lighting.ChildAdded:Connect(function(child)
+        if child:IsA("Atmosphere") then
+            pcall(function()
+                child.AncestryChanged:Connect(function(_, parent)
+                    if not parent then onRemoved(child) end
+                end)
+            end)
+        end
+    end)
+
+    -- Safety net: periodic check
+    task.spawn(function()
+        while task.wait(0.5) do
+            if not Lighting:FindFirstChildOfClass("Atmosphere") then
+                pcall(function()
+                    local a = Instance.new("Atmosphere")
+                    a.Density = 0.3
+                    a.Offset = 0.25
+                    a.Color = Color3.fromRGB(199, 199, 199)
+                    a.Decay = Color3.fromRGB(92, 60, 43)
+                    a.Glare = 0
+                    a.Haze = 1
+                    a.Parent = Lighting
+                end)
+            end
+        end
+    end)
+end
+
+-- Initialize both features
+setupNightVision()
+protectAtmosphere()
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local StarterGui = game:GetService("StarterGui")
+
+local GEN = (_G.videoCamerasAnywhereGen or 0) + 1
+_G.videoCamerasAnywhereGen = GEN
+local function decoy()
+	return _G.videoCamerasAnywhereGen ~= GEN
+end
+
+local function getKeyboard()
+	local map = workspace:FindFirstChild("Map")
+	local van = map and map:FindFirstChild("Van")
+	local core = van and van:FindFirstChild("CoreElements")
+	return core and core:FindFirstChild("Keyboard") or nil
+end
+
+local function getPrompt()
+	local kb = getKeyboard()
+	if not kb then
+		return nil
+	end
+	local p = kb:FindFirstChild("VanKeyboardViewCamerasPrompt")
+	if p and p:IsA("ProximityPrompt") then
+		return p
+	end
+	return kb:FindFirstChildOfClass("ProximityPrompt")
+end
+
+local function getVideoCameraGui()
+	return LocalPlayer.PlayerGui:FindFirstChild("VideoCamera")
+end
+
+local function isViewing()
+	local vc = getVideoCameraGui()
+	return vc ~= nil and vc.Enabled == true
+end
+
+local function getBindable(name)
+	local b = ReplicatedStorage:FindFirstChild("Bindables")
+	return b and b:FindFirstChild(name) or nil
+end
+
+local function safeToView()
+	local rv = ReplicatedStorage:FindFirstChild("ReplicatedValues")
+	if rv and rv:FindFirstChild("ServerLoaded") and not rv.ServerLoaded.Value then
+		return false
+	end
+	if _G.IntroCutscene then
+		return false
+	end
+	if LocalPlayer:GetAttribute("CutsceneActive") then
+		return false
+	end
+	if LocalPlayer:FindFirstChild("Dead") and LocalPlayer.Dead.Value then
+		return false
+	end
+	local char = LocalPlayer.Character
+	if not char then
+		return false
+	end
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health == 0 then
+		return false
+	end
+	return true
+end
+
+local function openCameras()
+	if not safeToView() then
+		return false
+	end
+	local prompt = getPrompt()
+	if not prompt then
+		return false
+	end
+	if not prompt.Enabled then
+		prompt.Enabled = true
+	end
+	fireproximityprompt(prompt)
+	return true
+end
+
+local function closeCameras()
+	local b = getBindable("ToggleVideoCamera")
+	if b then
+		b:Fire()
+	end
+end
+
+local function toggle()
+	if isViewing() then
+		closeCameras()
+	else
+		openCameras()
+	end
+end
+
+-- ---- Remove the "Confirm" purchase popup ----
+local function purgeConfirm()
+	-- Delete the StarterGui template (the frame the user wants gone).
+	pcall(function()
+		local j = StarterGui:FindFirstChild("Journal")
+		if not j then
+			return
+		end
+		local frames = j.Background.MainContent.Main.Others.Contents.Frames
+		local confirm = frames:FindFirstChild("Confirm")
+		if confirm then
+			confirm:Destroy()
+		end
+	end)
+	-- Live PlayerGui clone: keep the instance (game has live connections to it) but hide it.
+	pcall(function()
+		local j = LocalPlayer.PlayerGui:FindFirstChild("Journal")
+		if not j then
+			return
+		end
+		local frames = j.Background.MainContent.Main.Others.Contents.Frames
+		local confirm = frames and frames:FindFirstChild("Confirm")
+		if confirm then
+			confirm.Visible = false
+		end
+	end)
+end
+purgeConfirm()
+
+-- Keep any re-cloned journal's Confirm hidden
+task.spawn(function()
+	while not decoy() do
+		pcall(function()
+			local j = LocalPlayer.PlayerGui:FindFirstChild("Journal")
+			if j then
+				local frames = j.Background.MainContent.Main.Others.Contents.Frames
+				local confirm = frames and frames:FindFirstChild("Confirm")
+				if confirm then
+					confirm.Visible = false
+				end
+			end
+		end)
+		task.wait(3)
+	end
+end)
+
+local weClosedJournal = false
+local vcGui = LocalPlayer.PlayerGui:WaitForChild("VideoCamera", 30)
+if vcGui then
+	vcGui:GetPropertyChangedSignal("Enabled"):Connect(function()
+		if decoy() then
+			return
+		end
+		if vcGui.Enabled == false and weClosedJournal then
+			weClosedJournal = false
+			local j = LocalPlayer.PlayerGui:FindFirstChild("Journal")
+			if j then
+				j.Enabled = true
+			end
+		end
+	end)
+end
+
+-- ---- KeyCode.U toggle ----
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if decoy() then
+		return
+	end
+	if gameProcessed then
+		return
+	end
+	if input.KeyCode ~= Enum.KeyCode.U then
+		return
+	end
+	if UserInputService:GetFocusedTextBox() then
+		return
+	end
+	toggle()
+end)
+
+-- ---- VideoCamera ImageButton click opens cameras ----
+pcall(function()
+	local j = LocalPlayer.PlayerGui:WaitForChild("Journal", 30)
+	if not j then
+		return
+	end
+	local btn = j.Background.MainContent.Main.Others.Contents.SideBar.VideoCamera
+	if not btn then
+		return
+	end
+	btn.Activated:Connect(function()
+		if decoy() then
+			return
+		end
+		if isViewing() then
+			return
+		end
+		if openCameras() then
+			local journal = LocalPlayer.PlayerGui:FindFirstChild("Journal")
+			if journal and journal.Enabled then
+				journal.Enabled = false
+				weClosedJournal = true
+			end
+		end
+	end)
+end)
+
+local UserInputService = game:GetService("UserInputService")
+
+repeat
+    local input = UserInputService.InputBegan:Wait()
+until input.KeyCode == Enum.KeyCode.LeftAlt
+
+wait(5)
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+
+local RED = Color3.fromRGB(255, 0, 0)
+local SCAN_INTERVAL = 0.15
+
+-- reload-safe generation token (stale handlers from a previous run early-return)
+local stateRoot = _G.__NookTraitsState
+if not stateRoot then
+	stateRoot = { gen = 0 }
+	_G.__NookTraitsState = stateRoot
+end
+stateRoot.gen = stateRoot.gen + 1
+local MY_GEN = stateRoot.gen
+
+local seen = {}
+local stolen = false
+
+local appearAt = {}
+local pendingMissing = {}
+local THROW_GRACE = 2.0
+local baselineDone = false
+
+local knownRootHandles = {}
+local roundHasFreshHandle = false
+local getRootHandles
+local function takeRootHandleSnapshot()
+	knownRootHandles = getRootHandles()
+	roundHasFreshHandle = false
+end
+
+local function getItemsFolder()
+	local map = Workspace:FindFirstChild("Map")
+	if not map then return nil end
+	local items = map:FindFirstChild("Items")
+	return items
+end
+
+local function getNookLabel()
+	local plr = Players.LocalPlayer
+	if not plr then return nil end
+	local j = plr:FindFirstChild("PlayerGui") and plr.PlayerGui:FindFirstChild("Journal")
+	if not j then return nil end
+	local ev = j:FindFirstChild("Background") and j.Background:FindFirstChild("MainContent")
+		and j.Background.MainContent:FindFirstChild("Main") and j.Background.MainContent.Main:FindFirstChild("Others")
+		and j.Background.MainContent.Main.Others:FindFirstChild("Contents")
+		and j.Background.MainContent.Main.Others.Contents:FindFirstChild("Frames")
+		and j.Background.MainContent.Main.Others.Contents.Frames:FindFirstChild("Evidence")
+	if not ev then return nil end
+	local right = ev:FindFirstChild("Right") and ev.Right:FindFirstChild("Content")
+		and ev.Right.Content:FindFirstChild("CanvasGroup")
+		and ev.Right.Content.CanvasGroup:FindFirstChild("Frame")
+	if not right then return nil end
+	local nook = right:FindFirstChild("Nook")
+	if not nook then return nil end
+	return nook:FindFirstChild("More") and nook.More:FindFirstChild("TextLabel")
+end
+
+local function paintRed()
+	local lbl = getNookLabel()
+	if lbl then
+		lbl.TextColor3 = RED
+	end
+end
+
+local function paintWhite()
+	local lbl = getNookLabel()
+	if lbl then
+		lbl.TextColor3 = Color3.new(1, 1, 1)
+	end
+end
+
+local TweenService = game:GetService("TweenService")
+
+local function showStolenNotification(toolName, toolsLeft)
+	local plr = Players.LocalPlayer
+	if not plr then return end
+	local pg = plr:FindFirstChild("PlayerGui")
+	if not pg then return end
+	local ach = pg:FindFirstChild("AchievementUI")
+	if not ach then return end
+	local client = ach:FindFirstChild("AchievementsClient")
+	local container = ach:FindFirstChild("NotificationContainer")
+	if not client or not container then return end
+	local template = client:FindFirstChild("NotificationLane")
+	if not template then return end
+
+	local function play()
+		local lane = template:Clone()
+		local plate = lane.NotificationPlate
+		plate.Labels.Title.Text = ("Items Stolen: %s"):format(toolName)
+		plate.Labels.Description.Text = ("Items left: %d"):format(toolsLeft)
+		local thumb = plate.Thumbnail
+		if thumb then
+			thumb.Image = "rbxassetid://80346439255353"
+		end
+		local prog = plate.Labels:FindFirstChild("Progress")
+		if prog then
+			prog.Visible = false
+			plate.Labels.Description.Visible = true
+		end
+
+		local glowHalo = lane:FindFirstChild("GlowContainer")
+		if glowHalo then
+			local glow = glowHalo:FindFirstChild("Glow")
+			if glow then
+				glowHalo.Visible = true
+				glow.ImageColor3 = Color3.fromRGB(255, 85, 111)
+				glow.ImageTransparency = 1
+				task.spawn(function()
+					local fadeIn = TweenService:Create(glow, TweenInfo.new(1.25), { ImageTransparency = 0.2 })
+					fadeIn:Play()
+					fadeIn.Completed:Wait()
+					task.wait(1)
+					TweenService:Create(glow, TweenInfo.new(0.5), { ImageTransparency = 1 }):Play()
+				end)
+			end
+		end
+		lane.Parent = container
+		local slideIn = TweenService:Create(plate, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {
+			Position = UDim2.new(1, -20, 0, 0),
+		})
+		slideIn:Play()
+		task.wait(3)
+		local slideOut = TweenService:Create(plate, TweenInfo.new(0.25), {
+			Position = UDim2.new(1, plate.AbsoluteSize.X + 10, 0, 0),
+		})
+		slideOut:Play()
+		slideOut.Completed:Wait()
+		lane:Destroy()
+	end
+
+	task.spawn(play)
+end
+
+local function isConsumableTool(tool)
+	if tool.Name == "Salt" then
+		return true
+	end
+	for _, d in ipairs(tool:GetDescendants()) do
+		if d:IsA("NumberValue") and d.Name == "Capacity" then
+			return true
+		end
+	end
+	return false
+end
+
+-- orphan handles at the workspace root (direct children), the salt-consumed leftover
+getRootHandles = function()
+	local handles = {}
+	for _, child in ipairs(Workspace:GetChildren()) do
+		if child:IsA("BasePart") and child.Name == "Handle" then
+			handles[child] = true
+		end
+	end
+	return handles
+end
+
+takeRootHandleSnapshot()
+
+-- is this tool instance held by any player, in any of the three holding spots?
+local function isHeldCampaign(tool)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		-- Slot1..Slot5 ObjectValue references
+		for i = 1, 5 do
+			local slot = plr:FindFirstChild("Slot" .. i)
+			if slot and slot.Value == tool then
+				return true
+			end
+		end
+		-- backpack children (indexing a held tool)
+		for _, child in ipairs(plr.Backpack:GetChildren()) do
+			if child == tool then
+				return true
+			end
+		end
+		-- equipped in the workspace player model
+		local model = Workspace:FindFirstChild(plr.Name)
+		if model then
+			for _, child in ipairs(model:GetChildren()) do
+				if child == tool then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+task.spawn(function()
+	paintWhite()
+	while stateRoot.gen == MY_GEN do
+		local items = getItemsFolder()
+		if items then
+			-- tools currently present on the map (same instances we track)
+			local present = {}
+			for _, child in ipairs(items:GetChildren()) do
+				if child:IsA("Tool") then
+					present[child] = true
+					if not seen[child] then
+						seen[child] = { name = child.Name, className = child.ClassName, state = "seen", consumable = isConsumableTool(child) }
+
+						appearAt[child] = baselineDone and tick() or 0
+					end
+				end
+			end
+			baselineDone = true
+
+			local liveCount = 0
+			for inst in pairs(seen) do
+				if present[inst] then
+					liveCount = liveCount + 1
+				end
+			end
+			local totalSeen = 0
+			for _ in pairs(seen) do totalSeen = totalSeen + 1 end
+			if totalSeen > 0 and liveCount == 0 and #items:GetChildren() > 0 then
+				-- map completely rebuilt -> new round: reset tracking AND the latch
+				for inst in pairs(seen) do seen[inst] = nil end
+				for inst in pairs(pendingMissing) do pendingMissing[inst] = nil end
+				for inst in pairs(appearAt) do appearAt[inst] = nil end
+				for child, _ in pairs(present) do
+					seen[child] = { name = child.Name, className = child.ClassName, state = "seen", consumable = isConsumableTool(child) }
+					appearAt[child] = 0
+				end
+				stolen = false
+				paintWhite()
+				takeRootHandleSnapshot()
+			else
+				-- scan tracked instances: gone AND not held anywhere => stolen
+				local mapToolsLeft = 0
+				for _, child in ipairs(items:GetChildren()) do
+					if child:IsA("Tool") then
+						mapToolsLeft = mapToolsLeft + 1
+					end
+				end
+				-- any NEW orphan handle counts as a "consumable used up" witness
+				-- any NEW orphan handle marks consumables as "used up" for the whole round
+				local freshHandles = getRootHandles()
+				for h in pairs(freshHandles) do
+					if not knownRootHandles[h] then
+						roundHasFreshHandle = true
+						break
+					end
+				end
+				knownRootHandles = freshHandles
+
+				local function findThrowReplacement(inst, meta, since)
+					for child, _ in pairs(present) do
+						if child ~= inst and child.Name == meta.name then
+							local at = appearAt[child]
+							if at and at >= since then
+								return child
+							end
+						end
+					end
+					return nil
+				end
+
+				for inst, meta in pairs(seen) do
+					if not present[inst] and meta.state ~= "stolen" and meta.state ~= "consumed" then
+						if isHeldCampaign(inst) then
+							meta.state = "held"
+						elseif meta.consumable and roundHasFreshHandle then
+							-- salt ran out: destroyed, Handle left behind -> used up, not stolen
+							meta.state = "consumed"
+							print(("[NookTraits] CONSUMED: %s  -- tools left on map: %d"):format(meta.name, mapToolsLeft))
+						elseif meta.name == "GlowStick" then
+
+							if findThrowReplacement(inst, meta, tick() - THROW_GRACE) then
+								seen[inst] = nil
+								print(("[NookTraits] THROWN: %s returned to the map"):format(meta.name))
+							elseif not pendingMissing[inst] then
+								-- wait a moment for the replacement to spawn
+								pendingMissing[inst] = tick()
+								meta.state = "pending"
+							end
+						elseif meta.name == "Sanity Soda" then
+
+							if meta.state == "held" then
+								meta.state = "consumed"
+								print(("[NookTraits] CONSUMED: %s  -- tools left on map: %d"):format(meta.name, mapToolsLeft))
+							else
+								meta.state = "stolen"
+								stolen = true
+								showStolenNotification(meta.name, mapToolsLeft)
+								print(("[NookTraits] STOLEN: %s  -- tools left on map: %d"):format(meta.name, mapToolsLeft))
+							end
+						else
+							meta.state = "stolen"
+							stolen = true
+							showStolenNotification(meta.name, mapToolsLeft)
+							print(("[NookTraits] STOLEN: %s  -- tools left on map: %d"):format(meta.name, mapToolsLeft))
+						end
+					end
+				end
+
+				local now = tick()
+				for inst, since in pairs(pendingMissing) do
+					local meta = seen[inst]
+					if not meta then
+						pendingMissing[inst] = nil
+					elseif present[inst] then
+						-- came back on its own: safe again
+						meta.state = "seen"
+						pendingMissing[inst] = nil
+					else
+						local replacement = findThrowReplacement(inst, meta, since)
+						if replacement then
+							seen[inst] = nil
+							pendingMissing[inst] = nil
+							print(("[NookTraits] THROWN: %s returned to the map"):format(meta.name))
+						elseif now - since > THROW_GRACE then
+							-- no replacement in time: real steal
+							meta.state = "stolen"
+							stolen = true
+							pendingMissing[inst] = nil
+							showStolenNotification(meta.name, mapToolsLeft)
+							print(("[NookTraits] STOLEN: %s  -- tools left on map: %d"):format(meta.name, mapToolsLeft))
+						end
+					end
+				end
+
+				-- a previously-held tool dropped back between scans is safe again
+				for inst, meta in pairs(seen) do
+					if present[inst] and meta.state == "held" then
+						meta.state = "seen"
+					end
+				end
+			end
+
+			if stolen then
+				paintRed()
+			end
+		end
+		task.wait(SCAN_INTERVAL)
+	end
+end)
+
+local api = {
+	name = "NookTraitsDetector",
+	gen = MY_GEN,
+	isStolen = function() return stolen end,
+	trackedCount = function()
+		local n = 0
+		for _ in pairs(seen) do n = n + 1 end
+		return n
+	end,
+	showStolenNotification = showStolenNotification,
+}
+_G.__NookTraitsAPI = api
+_G.__NookTraitsState.api = api
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+
+local RED = Color3.fromRGB(255, 0, 0)
+local SCAN_INTERVAL = 0.15
+
+-- reload-safe generation token (stale handlers from a previous run early-return)
+local stateRoot = _G.__FaejkurTraitsState
+if not stateRoot then
+	stateRoot = { gen = 0 }
+	_G.__FaejkurTraitsState = stateRoot
+end
+stateRoot.gen = stateRoot.gen + 1
+local MY_GEN = stateRoot.gen
+
+local active = false
+
+local function getItemsFolder()
+	local map = Workspace:FindFirstChild("Map")
+	if not map then return nil end
+	return map:FindFirstChild("Items")
+end
+
+-- maps held across scans; a full instance-replacement sweep means a new round
+local lastItemsSnapshot = nil
+
+local function getFaejkurLabel()
+	local plr = Players.LocalPlayer
+	if not plr then return nil end
+	local j = plr:FindFirstChild("PlayerGui") and plr.PlayerGui:FindFirstChild("Journal")
+	if not j then return nil end
+	local ev = j:FindFirstChild("Background") and j.Background:FindFirstChild("MainContent")
+		and j.Background.MainContent:FindFirstChild("Main") and j.Background.MainContent.Main:FindFirstChild("Others")
+		and j.Background.MainContent.Main.Others:FindFirstChild("Contents")
+		and j.Background.MainContent.Main.Others.Contents:FindFirstChild("Frames")
+		and j.Background.MainContent.Main.Others.Contents.Frames:FindFirstChild("Evidence")
+	if not ev then return nil end
+	local right = ev:FindFirstChild("Right") and ev.Right:FindFirstChild("Content")
+		and ev.Right.Content:FindFirstChild("CanvasGroup")
+		and ev.Right.Content.CanvasGroup:FindFirstChild("Frame")
+	if not right then return nil end
+	local fae = right:FindFirstChild("Faejkur")
+	if not fae then return nil end
+	return fae:FindFirstChild("More") and fae.More:FindFirstChild("TextLabel")
+end
+
+local function paintRed()
+	local lbl = getFaejkurLabel()
+	if lbl then
+		lbl.TextColor3 = RED
+	end
+end
+
+local function paintDefault()
+	local lbl = getFaejkurLabel()
+	if lbl then
+
+		lbl.TextColor3 = Color3.fromRGB(210, 232, 214)
+	end
+end
+
+local TweenService = game:GetService("TweenService")
+
+-- Achievement-style popup cloned from the game's own AchievementsClient
+-- template. Mirrors CreateNotification() in Players.Shypuu.PlayerGui.AchievementUI.
+local function showMimicNotification(zoneName)
+	local plr = Players.LocalPlayer
+	if not plr then return end
+	local pg = plr:FindFirstChild("PlayerGui")
+	if not pg then return end
+	local ach = pg:FindFirstChild("AchievementUI")
+	if not ach then return end
+	local client = ach:FindFirstChild("AchievementsClient")
+	local container = ach:FindFirstChild("NotificationContainer")
+	if not client or not container then return end
+	local template = client:FindFirstChild("NotificationLane")
+	if not template then return end
+
+	local function play()
+		local lane = template:Clone()
+		local plate = lane.NotificationPlate
+		plate.Labels.Title.Text = "Faejkur Mimic Sound"
+		plate.Labels.Description.Text = zoneName and ("Detected Zones: %s"):format(zoneName) or "Detected"
+		local thumb = plate.Thumbnail
+		if thumb then
+			thumb.Image = "rbxassetid://80346439255353"
+		end
+		local prog = plate.Labels:FindFirstChild("Progress")
+		if prog then
+			prog.Visible = false
+			plate.Labels.Description.Visible = true
+		end
+		-- "Brutal" difficulty glow, exactly like AchievementsClient does for
+		-- Brutal achievements: red BooBooGlow, fade to 20%, hold, fade back out
+		local glowHalo = lane:FindFirstChild("GlowContainer")
+		if glowHalo then
+			local glow = glowHalo:FindFirstChild("Glow")
+			if glow then
+				glowHalo.Visible = true
+				glow.ImageColor3 = Color3.fromRGB(255, 85, 111)
+				glow.ImageTransparency = 1
+				task.spawn(function()
+					local fadeIn = TweenService:Create(glow, TweenInfo.new(1.25), { ImageTransparency = 0.2 })
+					fadeIn:Play()
+					fadeIn.Completed:Wait()
+					task.wait(1)
+					TweenService:Create(glow, TweenInfo.new(0.5), { ImageTransparency = 1 }):Play()
+				end)
+			end
+		end
+		lane.Parent = container
+		local slideIn = TweenService:Create(plate, TweenInfo.new(0.5, Enum.EasingStyle.Exponential), {
+			Position = UDim2.new(1, -20, 0, 0),
+		})
+		slideIn:Play()
+		task.wait(3)
+		local slideOut = TweenService:Create(plate, TweenInfo.new(0.25), {
+			Position = UDim2.new(1, plate.AbsoluteSize.X + 10, 0, 0),
+		})
+		slideOut:Play()
+		slideOut.Completed:Wait()
+		lane:Destroy()
+	end
+
+	task.spawn(play)
+end
+
+local function soundPartPresent()
+	return Workspace:FindFirstChild("SoundPart") ~= nil
+end
+
+local function resolveZone(pos)
+	local zones = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Zones")
+	if not zones then return "Unknown" end
+	local best, bestVol = nil, math.huge
+	for _, z in ipairs(zones:GetChildren()) do
+		if z:IsA("BasePart") then
+			local isz = z:FindFirstChild("IsZone")
+			if isz and isz.Value then
+				local localPos = z.CFrame:PointToObjectSpace(pos)
+				local half = z.Size / 2
+				if math.abs(localPos.X) <= half.X and math.abs(localPos.Y) <= half.Y and math.abs(localPos.Z) <= half.Z then
+					local vol = z.Size.X * z.Size.Y * z.Size.Z
+					if vol < bestVol then
+						best, bestVol = z.Name, vol
+					end
+				end
+			end
+		end
+	end
+	return best or "Unknown"
+end
+
+local lastSoundPart = nil
+local lastZoneName = "Detected"
+
+task.spawn(function()
+	paintDefault()
+	while stateRoot.gen == MY_GEN do
+		local items = getItemsFolder()
+		if items then
+			local children = items:GetChildren()
+			if lastItemsSnapshot then
+				-- if every previously-seen instance is gone AND new ones took their
+				-- place, it was a round rebuild: reset the latch
+				local sawOld = false
+				for _, inst in ipairs(lastItemsSnapshot) do
+					if inst.Parent == items then
+						sawOld = true
+						break
+					end
+				end
+				local anyNew = false
+				for _, c in ipairs(children) do
+					if not table.find(lastItemsSnapshot, c) then
+						anyNew = true
+						break
+					end
+				end
+				if not sawOld and anyNew then
+					active = false
+					lastSoundPart = nil
+					paintDefault()
+				end
+			end
+			lastItemsSnapshot = children
+		end
+		local sp = Workspace:FindFirstChild("SoundPart")
+		if sp then
+			-- fire again on every new SoundPart appearance (a destroyed + re-spawned
+			-- part is a new instance, so comparing instances catches repeated sounds)
+			if sp ~= lastSoundPart then
+				local root = sp:IsA("BasePart") and sp or sp:FindFirstChild("PrimaryPart") or sp:FindFirstChildWhichIsA("BasePart")
+				local zone = resolveZone(root.Position)
+				lastZoneName = ("Detected Zones: %s"):format(zone)
+				showMimicNotification(zone)
+				lastSoundPart = sp
+			end
+			active = true
+			paintRed()
+		end
+		task.wait(SCAN_INTERVAL)
+	end
+end)
+
+local api = {
+	name = "FaejkurTraitsDetector",
+	gen = MY_GEN,
+	isActive = function() return active end,
+	showMimicNotification = showMimicNotification,
+	resolveZone = resolveZone,
+}
+_G.__FaejkurTraitsAPI = api
+_G.__FaejkurTraitsState.api = api
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+
+local GREEN = Color3.fromRGB(144, 238, 144)
+local SCAN_INTERVAL = 0.15
+
+local state = _G.__EvidenceDetectorState
+if not state then
+	state = { gen = 0 }
+	_G.__EvidenceDetectorState = state
+end
+state.gen = state.gen + 1
+local MY_GEN = state.gen
+
+local evidence = {
+	["EMF Level 5"] = true,
+	["Ghost Orb"] = true,
+	["SLS Anomaly"] = true,
+	["Ultraviolet"] = true,
+	["Freezing Temp."] = true,
+	["Ghost Writing"] = true,
+	["Spirit Box"] = true,
+}
+
+-- latched states: once an evidence trips true it stays true.
+local detected = {}
+
+local function bothEvidenceChallengesActive()
+	local challenges = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Van")
+		and Workspace.Map.Van:FindFirstChild("CoreElements") and Workspace.Map.Van.CoreElements:FindFirstChild("TimerModel")
+		and Workspace.Map.Van.CoreElements.TimerModel:FindFirstChild("Monitor")
+		and Workspace.Map.Van.CoreElements.TimerModel.Monitor:FindFirstChild("SurfaceGui")
+		and Workspace.Map.Van.CoreElements.TimerModel.Monitor.SurfaceGui:FindFirstChild("Challenges")
+	if not challenges then return false end
+	local minus1 = challenges:FindFirstChild("-1 Evidence")
+	local minus2 = challenges:FindFirstChild("-2 Evidence") or challenges:FindFirstChild("-2 Evidences")
+	return minus1 ~= nil and minus2 ~= nil
+end
+
+local function findEvidenceFrame()
+	local plr = Players.LocalPlayer
+	if not plr then return nil end
+	local j = plr:FindFirstChild("PlayerGui") and plr.PlayerGui:FindFirstChild("Journal")
+	if not j then return nil end
+	local ev = j:FindFirstChild("Background") and j.Background:FindFirstChild("MainContent")
+		and j.Background.MainContent:FindFirstChild("Main") and j.Background.MainContent.Main:FindFirstChild("Others")
+		and j.Background.MainContent.Main.Others:FindFirstChild("Contents")
+		and j.Background.MainContent.Main.Others.Contents:FindFirstChild("Frames")
+		and j.Background.MainContent.Main.Others.Contents.Frames:FindFirstChild("Evidence")
+	if not ev then return nil end
+	local left = ev:FindFirstChild("Left") and ev.Left:FindFirstChild("ItemEvidence")
+		and ev.Left.ItemEvidence:FindFirstChild("CanvasGroup")
+		and ev.Left.ItemEvidence.CanvasGroup:FindFirstChild("Frame")
+	return left
+end
+
+local function markEvidence(name)
+	if detected[name] then
+		local frame = findEvidenceFrame()
+		if not frame then return end
+		local item = frame:FindFirstChild(name)
+		if item then
+			local txt = item:FindFirstChild("More") and item.More:FindFirstChild("TextLabel")
+			if txt then
+				txt.TextColor3 = GREEN
+			end
+		end
+		return
+	end
+	local frame = findEvidenceFrame()
+	if not frame then return end
+	local item = frame:FindFirstChild(name)
+	if item then
+		local txt = item:FindFirstChild("More") and item.More:FindFirstChild("TextLabel")
+		if txt then
+			txt.TextColor3 = GREEN
+		end
+	end
+	detected[name] = true
+end
+
+-- individual checks
+local function checkEMF()
+	local items = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Items")
+	if not items then return false end
+	local emf = items:FindFirstChild("EMF Reader")
+	return emf ~= nil and emf:FindFirstChild("RecentlyLevelFive") ~= nil and emf.RecentlyLevelFive.Value == true
+end
+
+local function checkGhostWriting()
+	local items = Workspace:FindFirstChild("Map") and Workspace.Map:FindFirstChild("Items")
+	if not items then return false end
+	local book = items:FindFirstChild("Ghost Writing Book")
+	return book ~= nil and book:FindFirstChild("Written") ~= nil and book.Written.Value == true
+end
+
+local function checkUV()
+	local map = Workspace:FindFirstChild("Map")
+	if not map then return false end
+	local prints = map:FindFirstChild("Prints")
+	return prints ~= nil and #prints:GetChildren() > 0
+end
+
+local function checkOrbs()
+	local map = Workspace:FindFirstChild("Map")
+	if not map then return false end
+	local orbs = map:FindFirstChild("Orbs")
+	return orbs ~= nil and #orbs:GetChildren() > 0
+end
+
+local function checkFreezing()
+	local map = Workspace:FindFirstChild("Map")
+	if not map then return false end
+	local zones = map:FindFirstChild("Zones")
+	for _, descendant in ipairs(map:GetDescendants()) do
+		if descendant:IsA("NumberValue") and descendant.Name == "_____Temperature" and descendant.Value < 0.05 then
+			-- the Outside safe-zone does not count toward Freezing Temp. evidence
+			if zones and descendant:IsDescendantOf(zones) then
+				local ancestor = descendant.Parent
+				while ancestor and ancestor ~= zones do
+					if ancestor.Name == "Outside" then
+						break
+					end
+					ancestor = ancestor.Parent
+				end
+				if ancestor == zones then
+					-- never passed through a zone named Outside
+					return true
+				end
+			else
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function checkSpiritBox()
+	local map = Workspace:FindFirstChild("Map")
+	if not map then return false end
+	local items = map:FindFirstChild("Items")
+	if not items then return false end
+	local sb = items:FindFirstChild("Spirit Box")
+	if not sb then return false end
+	local gt = sb:FindFirstChild("GhostTalk")
+	if not gt then return false end
+	for _, child in ipairs(gt:GetChildren()) do
+		if child:IsA("Sound") and child.Playing then
+			return true
+		end
+	end
+	return false
+end
+
+local function checkSLS()
+	local sls = Workspace:FindFirstChild("SLS_GHOST")
+	return sls ~= nil
+end
+
+local checks = {
+	["EMF Level 5"] = checkEMF,
+	["Ghost Orb"] = checkOrbs,
+	["SLS Anomaly"] = checkSLS,
+	["Ultraviolet"] = checkUV,
+	["Freezing Temp."] = checkFreezing,
+	["Ghost Writing"] = checkGhostWriting,
+	["Spirit Box"] = checkSpiritBox,
+}
+
+task.spawn(function()
+	while state.gen == MY_GEN do
+		if not bothEvidenceChallengesActive() then
+			for name, fn in pairs(checks) do
+				if not detected[name] then
+					local ok, res = pcall(fn)
+					if ok and res then
+						detected[name] = true
+					end
+				end
+
+				if detected[name] then
+					markEvidence(name)
+				end
+			end
+		end
+		task.wait(SCAN_INTERVAL)
+	end
+end)
+
+local api = {
+	name = "EvidenceDetector",
+	gen = MY_GEN,
+	setDetected = function(name) detected[name] = true end,
+	isDetected = function(name) return detected[name] or false end,
+}
+_G.__EvidenceDetectorAPI = api
+_G.__EvidenceDetectorState.api = api
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local state = _G.__InventoryViewerState
+if not state then
+	state = { gen = 0, frame = nil, button = nil, sideConns = {} }
+	_G.__InventoryViewerState = state
+end
+-- reload-safety: tear down the previous run's gui + side-connections first
+if state.frame then pcall(function() state.frame:Destroy() end) end
+if state.button then pcall(function() state.button:Destroy() end) end
+for _, c in ipairs(state.sideConns) do pcall(function() c:Disconnect() end) end
+state.sideConns = {}
+for _, c in ipairs(state.tipConns or {}) do pcall(function() c:Disconnect() end) end
+state.tipConns = {}
+state.gen = state.gen + 1
+local MY_GEN = state.gen
+
+local SLOT_COUNT = 5
+local SLOT_PADDING = UDim.new(0.0459999964, 0)
+local INVENTORY_ICON = "rbxassetid://18474502697" -- classic roblox backpack icon
+local KIT_COLORS = {
+	["The Big Pockets"] = Color3.fromRGB(255, 0, 0),
+	["The Wimp"] = Color3.fromRGB(255, 0, 0),
+	["The Cat"] = Color3.fromRGB(255, 0, 0),
+	["The Joker"] = Color3.fromRGB(255, 0, 0),
+	["The Summoner"] = Color3.fromRGB(255, 0, 0),
+	Whisperwalk = Color3.fromRGB(255, 0, 0),
+	["The Fox"] = Color3.fromRGB(255, 0, 0),
+	["The All Seeings"] = Color3.fromRGB(122, 166, 204),
+	["Ghost Whisperer"] = Color3.fromRGB(122, 166, 204),
+	Priest = Color3.fromRGB(122, 166, 204),
+	["The Sentry"] = Color3.fromRGB(122, 166, 204),
+	["The Videographer"] = Color3.fromRGB(122, 166, 204),
+	["Ouija Master"] = Color3.fromRGB(161, 161, 161),
+	["The Doctor"] = Color3.fromRGB(161, 161, 161),
+	["The Technician"] = Color3.fromRGB(161, 161, 161),
+	["The Engineer"] = Color3.fromRGB(161, 161, 161),
+	Brave = Color3.fromRGB(161, 161, 161),
+}
+
+local PLR = Players.LocalPlayer
+local Journal = PLR:WaitForChild("PlayerGui"):WaitForChild("Journal")
+local Contents = Journal.Background.MainContent.Main.Others.Contents
+local Frames = Contents:WaitForChild("Frames")
+local SideBar = Contents:WaitForChild("SideBar")
+local sideBarLayout = SideBar:FindFirstChildOfClass("UIListLayout")
+if sideBarLayout then
+	sideBarLayout.Padding = UDim.new(0.048, 0)
+end
+local SanityTracker = Frames:WaitForChild("SanityTracker")
+local ItemList = Frames.Tools.Content.RightContent.ItemsFrame.ItemList
+
+local function buildIconMap()
+	local map = {}
+	for _, btn in ipairs(ItemList:GetChildren()) do
+		if btn:IsA("ImageButton") then
+			local pi = btn:FindFirstChild("PlaceholderIcon")
+			if pi and pi:IsA("ImageLabel") then
+				local grad = pi:FindFirstChildOfClass("UIGradient")
+				map[btn.Name] = { image = pi.Image, gradient = grad and grad:Clone() or nil }
+			end
+		end
+	end
+	return map
+end
+
+local iconData = buildIconMap()
+
+local statGradient
+do
+	for _, v in pairs(iconData) do
+		if v.gradient then
+			statGradient = v.gradient:Clone()
+			break
+		end
+	end
+end
+
+local InventoryPlayer = SanityTracker:Clone()
+InventoryPlayer.Name = "InventoryPlayer"
+InventoryPlayer.LayoutOrder = 2
+for _, c in ipairs(InventoryPlayer:GetDescendants()) do
+	if c:IsA("BaseScript") then
+		c:Destroy()
+	end
+end
+local header = InventoryPlayer:FindFirstChild("AvgSanity")
+if header then
+	header.Name = "Title"
+	header.Text = "Player Inventory"
+end
+local scroller = InventoryPlayer:FindFirstChild("Scroller")
+if scroller then
+	scroller:ClearAllChildren()
+	scroller.Size = UDim2.new(1, 0, 0.9, 0)
+	local grid = Instance.new("UIGridLayout")
+	grid.Parent = scroller
+	grid.SortOrder = Enum.SortOrder.LayoutOrder
+	grid.CellSize = UDim2.new(0.48, 0, 0.3, 0)
+	grid.CellPadding = UDim2.fromScale(0.02, 0.02)
+end
+local frameLayout = InventoryPlayer:FindFirstChildOfClass("UIListLayout")
+if frameLayout then
+	frameLayout.Padding = SLOT_PADDING
+end
+InventoryPlayer.Parent = Frames
+
+local function buildCellTemplate()
+	local t = ReplicatedStorage:FindFirstChild("CreateSanityCell") and ReplicatedStorage.CreateSanityCell:FindFirstChild("Cell")
+	if not t then return nil end
+	t = t:Clone()
+	t.Name = "InventoryCard"
+	t.LayoutOrder = 0
+	local sb = t:FindFirstChild("SanityBar")
+	if sb then sb:Destroy() end
+	local bar = Instance.new("Frame")
+	bar.Name = "SlotsBar"
+	bar.AnchorPoint = Vector2.new(0, 1)
+	bar.Position = UDim2.new(0, 0, 1, 0)
+	bar.Size = UDim2.new(1, 0, 0.5, 0)
+	bar.BackgroundTransparency = 0.9
+	bar.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	bar.BorderSizePixel = 0
+	bar.ZIndex = 1
+	Instance.new("UICorner").Parent = bar
+	local ul = Instance.new("UIListLayout")
+	ul.FillDirection = Enum.FillDirection.Horizontal
+	ul.Padding = SLOT_PADDING
+	ul.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	ul.VerticalAlignment = Enum.VerticalAlignment.Center
+	ul.Parent = bar
+	local pad = Instance.new("UIPadding")
+	pad.PaddingLeft = UDim.new(0.02, 0)
+	pad.PaddingRight = UDim.new(0.02, 0)
+	pad.PaddingTop = UDim.new(0.02, 0)
+	pad.PaddingBottom = UDim.new(0.02, 0)
+	pad.Parent = bar
+	for i = 1, SLOT_COUNT do
+		local slot = Instance.new("Frame")
+		slot.Name = "Slot" .. i
+		slot.Size = UDim2.new(0.16, 0, 1, -4)
+		slot.BackgroundTransparency = 0.55
+		slot.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+		slot.BorderSizePixel = 0
+		Instance.new("UICorner").Parent = slot
+		local icon = Instance.new("ImageLabel")
+		icon.Name = "Icon"
+		icon.Size = UDim2.fromScale(0.9, 0.9)
+		icon.Position = UDim2.fromScale(0.5, 0.5)
+		icon.AnchorPoint = Vector2.new(0.5, 0.5)
+		icon.BackgroundTransparency = 1
+		icon.BorderSizePixel = 0
+		icon.ScaleType = Enum.ScaleType.Fit
+		icon.Parent = slot
+		if statGradient then
+			statGradient:Clone().Parent = icon
+		end
+		local lbl = Instance.new("TextLabel")
+		lbl.Name = "Label"
+		lbl.Size = UDim2.fromScale(0.9, 0.9)
+		lbl.Position = UDim2.fromScale(0.5, 0.5)
+		lbl.AnchorPoint = Vector2.new(0.5, 0.5)
+		lbl.BackgroundTransparency = 1
+		lbl.TextScaled = true
+		lbl.TextWrapped = true
+		lbl.Font = Enum.Font.SourceSansBold
+		lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+		lbl.TextStrokeTransparency = 0.5
+		lbl.Visible = false
+		lbl.Parent = slot
+		slot.Parent = bar
+	end
+	bar.Parent = t
+	return t
+end
+
+local cellTemplate = buildCellTemplate()
+
+local cells = {}
+local slotConns = {}
+
+local function getZoneName(player)
+	local zv = player:FindFirstChild("Zone")
+	if zv and zv.Value then
+		local v = zv.Value
+		if typeof(v) == "Instance" then return v.Name else return tostring(v) end
+	end
+	return nil
+end
+
+local function refreshSlots(player, cell)
+	local bar = cell:FindFirstChild("SlotsBar")
+	if not bar then return end
+	for i = 1, SLOT_COUNT do
+		local slotVal = player:FindFirstChild("Slot" .. i)
+		local slot = bar:FindFirstChild("Slot" .. i)
+		if slot then
+			local icon = slot:FindFirstChild("Icon")
+			local lbl = slot:FindFirstChild("Label")
+			local tool = slotVal and slotVal.Value
+			local data = tool and tool.Name and iconData[tool.Name]
+			if icon and lbl then
+				if tool then
+					local n = tool.Name:lower()
+					local isSpecial = n:find("tarot") or n:find("music box")
+					if isSpecial then
+						icon.Visible = false
+						icon.Image = ""
+						lbl.Text = tool.Name
+						lbl.TextColor3 = Color3.fromRGB(255, 107, 107) -- light red
+						lbl.Visible = true
+					elseif data then
+						icon.Visible = true
+						icon.Image = data.image
+						icon.ImageTransparency = 0
+						lbl.Visible = false
+					else
+						icon.Visible = false
+						icon.Image = ""
+						lbl.Text = tool.Name
+						lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+						lbl.Visible = true
+					end
+				else
+					icon.Visible = false
+					icon.Image = ""
+					lbl.Visible = false
+				end
+			end
+		end
+	end
+end
+
+local function refreshName(player, cell)
+	local tc = cell:FindFirstChild("TopContent")
+	if not tc then return end
+	local labels = tc:FindFirstChild("Labels")
+	local uname = labels and labels:FindFirstChild("UsernameLabel")
+	if uname then
+		uname.RichText = true
+		local zone = getZoneName(player)
+		if zone and zone ~= "" then
+			local col = (zone == "Outside") and "#FF6B6B" or "#7CFF7C"
+			uname.Text = player.DisplayName .. ' - <font color="' .. col .. '">' .. zone .. '</font>'
+		else
+			uname.Text = player.DisplayName
+		end
+	end
+end
+
+local function makeCard(player)
+	local cell = cellTemplate:Clone()
+	cell.Parent = scroller
+	cell.Visible = true
+	cell.Name = player.Name
+	local tc = cell:FindFirstChild("TopContent")
+	if tc then
+		local thumb = tc:FindFirstChild("PlayerThumbnail")
+		if thumb then
+			thumb.Image = string.format("rbxthumb://type=AvatarHeadShot&id=%d&w=60&h=60", player.UserId)
+		end
+		local labels = tc:FindFirstChild("Labels")
+		if labels then
+			local kitLabel = labels:FindFirstChild("KitLabel")
+			local kit = player:FindFirstChild("Kit")
+			if kitLabel then
+				kitLabel.Text = kit and kit.Value or ""
+				kitLabel.TextColor3 = KIT_COLORS[kit and kit.Value or ""] or Color3.fromRGB(161, 161, 161)
+			end
+		end
+	end
+	refreshName(player, cell)
+	refreshSlots(player, cell)
+	local conns = {}
+	for i = 1, SLOT_COUNT do
+		local slotVal = player:FindFirstChild("Slot" .. i)
+		if slotVal then
+			table.insert(conns, slotVal:GetPropertyChangedSignal("Value"):Connect(function()
+				if state.gen ~= MY_GEN then return end
+				refreshSlots(player, cell)
+			end))
+		end
+	end
+	local kit = player:FindFirstChild("Kit")
+	if kit then
+		table.insert(conns, kit.Changed:Connect(function()
+			if state.gen ~= MY_GEN then return end
+			local labels = cell:FindFirstChild("TopContent") and cell.TopContent:FindFirstChild("Labels")
+			local kitLabel = labels and labels:FindFirstChild("KitLabel")
+			if kitLabel then kitLabel.Text = kit.Value or "" end
+		end))
+	end
+	local zoneVal = player:FindFirstChild("Zone")
+	if zoneVal then
+		table.insert(conns, zoneVal:GetPropertyChangedSignal("Value"):Connect(function()
+			if state.gen ~= MY_GEN then return end
+			refreshName(player, cell)
+		end))
+	end
+	local uid = player.UserId
+	cells[uid] = cell
+	slotConns[uid] = conns
+end
+
+local function removeCard(player)
+	local uid = player.UserId
+	if cells[uid] then
+		cells[uid]:Destroy()
+		cells[uid] = nil
+	end
+	if slotConns[uid] then
+		for _, c in ipairs(slotConns[uid]) do
+			pcall(function() c:Disconnect() end)
+		end
+		slotConns[uid] = nil
+	end
+end
+
+for _, p in ipairs(Players:GetPlayers()) do
+	if state.gen == MY_GEN then makeCard(p) end
+end
+
+local playerAddedConn = Players.PlayerAdded:Connect(function(p)
+	if state.gen ~= MY_GEN then return end
+	removeCard(p)
+	makeCard(p)
+end)
+local playerRemovingConn = Players.PlayerRemoving:Connect(function(p)
+	if state.gen ~= MY_GEN then return end
+	removeCard(p)
+end)
+
+local zSanity = SideBar:FindFirstChild("ZSanityTracker")
+local btn
+if zSanity then
+	btn = zSanity:Clone()
+	btn.Name = "Inventory"
+	btn.Image = INVENTORY_ICON
+	btn.LayoutOrder = 3
+	local tip = btn:FindFirstChild("ToolTipLabel")
+	if tip then
+		tip.Text = "Inventory"
+		tip.Visible = false
+		table.insert(state.tipConns, btn.MouseEnter:Connect(function()
+			if state.gen ~= MY_GEN then return end
+			tip.Visible = true
+		end))
+		table.insert(state.tipConns, btn.MouseLeave:Connect(function()
+			if state.gen ~= MY_GEN then return end
+			tip.Visible = false
+		end))
+	end
+	local clickSound = Instance.new("Sound")
+	clickSound.Name = "ClickSound"
+	clickSound.SoundId = "rbxassetid://115916891254154"
+	clickSound.Volume = 0.8
+	clickSound.Parent = btn
+	btn.Parent = SideBar
+	state.button = btn
+end
+
+if btn then
+	btn.Activated:Connect(function()
+		if state.gen ~= MY_GEN then return end
+		local cs = btn:FindFirstChild("ClickSound")
+		if cs then
+			task.spawn(function()
+				if not cs.IsLoaded then pcall(function() cs.Loaded:Wait() end) end
+				cs:Play()
+			end)
+		end
+		for _, f in ipairs(Frames:GetChildren()) do
+			if f:IsA("GuiObject") then f.Visible = false end
+		end
+		InventoryPlayer.Visible = true
+	end)
+	for _, other in ipairs(SideBar:GetChildren()) do
+		if other:IsA("ImageButton") and other ~= btn then
+			table.insert(state.sideConns, other.Activated:Connect(function()
+				if state.gen ~= MY_GEN then return end
+				InventoryPlayer.Visible = false
+			end))
+		end
+	end
+else
+	for _, f in ipairs(Frames:GetChildren()) do
+		if f:IsA("GuiObject") then f.Visible = false end
+	end
+	InventoryPlayer.Visible = true
+end
+
+state.frame = InventoryPlayer
+
+-- Script to automatically fire BackToLobby 5 seconds after Rewards Frame becomes visible
+task.spawn(function()
+    local ReplicatedStorage = game:GetService("ReplicatedStorage")
+    local Players = game:GetService("Players")
+
+    local player = Players.LocalPlayer
+    local rewardsFrame = player:WaitForChild("PlayerGui"):WaitForChild("Rewards"):WaitForChild("Frame")
+    local backToLobbyEvent = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("BackToLobby")
+
+    while true do
+        -- Check if the rewards frame is visible
+        if rewardsFrame.Visible then
+            task.wait(10)
+            
+            -- Double check it's still visible after the wait
+            if rewardsFrame.Visible then
+                backToLobbyEvent:FireServer()
+            end
+        end
+
+        -- Safe loop delay
+        task.wait(0.5)
+    end
+end)
+
+print("B6")
