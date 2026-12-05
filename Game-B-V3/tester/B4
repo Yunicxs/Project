@@ -1,0 +1,723 @@
+
+if game.PlaceId ~= 6348640020 then return end
+
+local UserInputService = game:GetService("UserInputService")
+
+repeat
+    local input = UserInputService.InputBegan:Wait()
+until input.KeyCode == Enum.KeyCode.LeftAlt
+
+wait(5)
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- Cleanup old UI / connections
+do
+	local CoreGui = game:GetService("CoreGui")
+	local old = CoreGui:FindFirstChild("SelectGhostCmdUI")
+	if old then old:Destroy() end
+	local old2 = CoreGui:FindFirstChild("SelectGhostHoverUI")
+	if old2 then old2:Destroy() end
+	if _G.SGC then
+		if _G.SGC.inputBeganConn then pcall(function() _G.SGC.inputBeganConn:Disconnect() end) end
+		if _G.SGC.inputEndedConn then pcall(function() _G.SGC.inputEndedConn:Disconnect() end) end
+		if _G.SGC.renderConn then pcall(function() _G.SGC.renderConn:Disconnect() end) end
+		if _G.SGC.inputConn then pcall(function() _G.SGC.inputConn:Disconnect() end) end
+	end
+	_G.SGC = nil
+end
+
+-- Remote (confirmed RemoteEvent)
+local SelectGhostEvent = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("SelectGhost1")
+
+-- Ghost list container for READING names.
+-- Post-update the standalone Ghosts tab is gone; names live on the Evidence
+-- tab ghost buttons (button.Name + More.TextLabel). Falls back to the old
+-- Ghosts tab path if it ever returns.
+local function getGhostNamesFrame()
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	if not pg then return nil end
+	local j = pg:FindFirstChild("Journal")
+	if not j then return nil end
+	local bg = j:FindFirstChild("Background")
+	if not bg then return nil end
+	local mc = bg:FindFirstChild("MainContent")
+	if not mc then return nil end
+	local main = mc:FindFirstChild("Main")
+	if not main then return nil end
+	local others = main:FindFirstChild("Others")
+	if not others then return nil end
+	local contents = others:FindFirstChild("Contents")
+	if not contents then return nil end
+	local frames = contents:FindFirstChild("Frames")
+	if not frames then return nil end
+	-- current layout: Evidence tab ghost list
+	local evidence = frames:FindFirstChild("Evidence")
+	if evidence then
+		local right = evidence:FindFirstChild("Right")
+		local content = right and right:FindFirstChild("Content")
+		local cg = content and content:FindFirstChild("CanvasGroup")
+		local frame = cg and cg:FindFirstChild("Frame")
+		if frame then return frame end
+	end
+	-- legacy layout: standalone Ghosts tab
+	local ghosts = frames:FindFirstChild("Ghosts")
+	if not ghosts then return nil end
+	local content = ghosts:FindFirstChild("Content")
+	if not content then return nil end
+	local rightContent = content:FindFirstChild("RightContent")
+	if not rightContent then return nil end
+	local itemsFrame = rightContent:FindFirstChild("ItemsFrame")
+	if not itemsFrame then return nil end
+	local itemList = itemsFrame:FindFirstChild("ItemList")
+	if not itemList then return nil end
+	return itemList
+end
+
+-- Resolve a ghost button's display name across layouts:
+-- legacy NameLabel -> current More.TextLabel -> button.Name
+local function getGhostButtonName(btn)
+	local nameLabel = btn:FindFirstChild("NameLabel")
+	if nameLabel and nameLabel:IsA("TextLabel") and nameLabel.Text ~= "" then
+		return nameLabel.Text
+	end
+	local more = btn:FindFirstChild("More")
+	local moreLabel = more and more:FindFirstChild("TextLabel")
+	if moreLabel and moreLabel:IsA("TextLabel") and moreLabel.Text ~= "" then
+		return moreLabel.Text
+	end
+	return btn.Name
+end
+
+-- Ghost list container for SELECTION STATE (Evidence tab uses BackgroundColor3/Transparency)
+local function getGhostSelectionFrame()
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	if not pg then return nil end
+	local j = pg:FindFirstChild("Journal")
+	if not j then return nil end
+	local bg = j:FindFirstChild("Background")
+	if not bg then return nil end
+	local mc = bg:FindFirstChild("MainContent")
+	if not mc then return nil end
+	local main = mc:FindFirstChild("Main")
+	if not main then return nil end
+	local others = main:FindFirstChild("Others")
+	if not others then return nil end
+	local contents = others:FindFirstChild("Contents")
+	if not contents then return nil end
+	local frames = contents:FindFirstChild("Frames")
+	if not frames then return nil end
+	local evidence = frames:FindFirstChild("Evidence")
+	if not evidence then return nil end
+	local right = evidence:FindFirstChild("Right")
+	if not right then return nil end
+	local content = right:FindFirstChild("Content")
+	if not content then return nil end
+	local cg = content:FindFirstChild("CanvasGroup")
+	if not cg then return nil end
+	return cg:FindFirstChild("Frame")
+end
+
+local function getAllGhostButtonsForNames()
+	local itemList = getGhostNamesFrame()
+	local buttons = {}
+	if not itemList then return buttons end
+	for _, child in ipairs(itemList:GetChildren()) do
+		if child:IsA("ImageButton") and getGhostButtonName(child) ~= "" then
+			table.insert(buttons, child)
+		end
+	end
+	if #buttons == 0 then
+		for _, child in ipairs(itemList:GetDescendants()) do
+			if child:IsA("ImageButton") and getGhostButtonName(child) ~= "" then
+				table.insert(buttons, child)
+			end
+		end
+	end
+	return buttons
+end
+
+local function getAllGhostButtonsForSelection()
+	local frame = getGhostSelectionFrame()
+	local buttons = {}
+	if not frame then return buttons end
+	for _, child in ipairs(frame:GetChildren()) do
+		if child:IsA("ImageButton") then
+			table.insert(buttons, child)
+		end
+	end
+	return buttons
+end
+
+local function getGhostNames()
+	local buttons = getAllGhostButtonsForNames()
+	local names = {}
+	for _, btn in ipairs(buttons) do
+		local txt = getGhostButtonName(btn)
+		if txt and txt ~= "" then
+			table.insert(names, txt)
+		end
+	end
+	return names
+end
+
+local function findGhostTemplate(name)
+	local buttons = getAllGhostButtonsForNames()
+	local lowered = string.lower(name)
+	for _, btn in ipairs(buttons) do
+		local btnName = getGhostButtonName(btn)
+		if string.lower(btnName) == lowered then
+			return btn
+		end
+	end
+	return nil
+end
+
+local function syncSelection(chosenName)
+	local buttons = getAllGhostButtonsForSelection()
+	local lowered = chosenName and string.lower(chosenName) or ""
+	local SELECTED_COLOR = Color3.fromRGB(52, 78, 58)
+	local SELECTED_TRANSPARENCY = 0.25
+	local UNSELECTED_COLOR = Color3.fromRGB(25, 25, 25)
+	local UNSELECTED_TRANSPARENCY = 0.2
+	for _, btn in ipairs(buttons) do
+		local isMatch = (lowered ~= "" and string.lower(btn.Name) == lowered)
+		if isMatch then
+			btn.BackgroundColor3 = SELECTED_COLOR
+			btn.BackgroundTransparency = SELECTED_TRANSPARENCY
+		else
+			btn.BackgroundColor3 = UNSELECTED_COLOR
+			btn.BackgroundTransparency = UNSELECTED_TRANSPARENCY
+		end
+	end
+end
+
+local function selectGhost(name)
+	local template = findGhostTemplate(name)
+	if template then
+		SelectGhostEvent:FireServer(name)
+		syncSelection(name)
+		return true, name
+	else
+		SelectGhostEvent:FireServer("No Ghost Found")
+		syncSelection("")
+		return false, name
+	end
+end
+
+_G.SGC = {
+	getGhostNames = getGhostNames,
+	selectGhost = selectGhost,
+	syncSelection = syncSelection,
+	findGhostTemplate = findGhostTemplate,
+}
+
+-- Hover UI (center screen, grid of ghost names)
+local CoreGui = game:GetService("CoreGui")
+local gui = Instance.new("ScreenGui")
+gui.Name = "SelectGhostHoverUI"
+gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+gui.IgnoreGuiInset = true
+gui.Parent = CoreGui
+
+-- Selected label (top-left like before, kept)
+local selectedLabel = Instance.new("TextLabel")
+selectedLabel.Name = "SelectedGhost"
+selectedLabel.Size = UDim2.new(0, 260, 0, 22)
+selectedLabel.Position = UDim2.new(0.27, 0, 0.09, 0)
+selectedLabel.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+selectedLabel.BackgroundTransparency = 1
+selectedLabel.BorderSizePixel = 0
+selectedLabel.Text = "Selected: -"
+selectedLabel.TextColor3 = Color3.fromRGB(120, 220, 160)
+selectedLabel.Font = Enum.Font.Gotham
+selectedLabel.TextSize = 14
+selectedLabel.TextXAlignment = Enum.TextXAlignment.Left
+selectedLabel.Parent = gui
+
+local slCorner = Instance.new("UICorner")
+slCorner.CornerRadius = UDim.new(0, 8)
+slCorner.Parent = selectedLabel
+
+local function updateSelectedLabel(name)
+	if name and name ~= "" and name ~= "No Ghost Found" then
+		selectedLabel.Text = "Selected: " .. name
+	else
+		selectedLabel.Text = "Selected: None"
+	end
+end
+
+local _origSelectBase = _G.SGC.selectGhost
+_G.SGC.selectGhost = function(name)
+	local ok, nm = _origSelectBase(name)
+	updateSelectedLabel(ok and nm or "")
+	return ok, nm
+end
+
+-- Main hover container (bigger, 3 cols)
+local container = Instance.new("Frame")
+container.Name = "HoverContainer"
+container.AnchorPoint = Vector2.new(0.5, 0.5)
+container.Position = UDim2.new(0.5, 0, 0.5, 0)
+container.Size = UDim2.new(0, 540, 0, 360)
+container.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+container.BackgroundTransparency = 0.15
+container.BorderSizePixel = 0
+container.Visible = false
+container.Parent = gui
+
+local uicorner = Instance.new("UICorner")
+uicorner.CornerRadius = UDim.new(0, 10)
+uicorner.Parent = container
+
+local uistroke = Instance.new("UIStroke")
+uistroke.Color = Color3.fromRGB(120, 90, 200)
+uistroke.Thickness = 1
+uistroke.Transparency = 0.3
+uistroke.Parent = container
+
+local title = Instance.new("TextLabel")
+title.Name = "Title"
+title.Size = UDim2.new(1, 0, 0, 32)
+title.BackgroundTransparency = 1
+title.Text = "Select Ghost  —  hold RMB, hover, release"
+title.TextColor3 = Color3.fromRGB(120, 90, 200)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.Parent = container
+
+local gridFrame = Instance.new("Frame")
+gridFrame.Name = "Grid"
+gridFrame.Size = UDim2.new(1, -16, 1, -40)
+gridFrame.Position = UDim2.new(0, 8, 0, 32)
+gridFrame.BackgroundTransparency = 1
+gridFrame.Parent = container
+
+local gridLayout = Instance.new("UIGridLayout")
+gridLayout.CellSize = UDim2.new(0, 160, 0, 32)
+gridLayout.CellPadding = UDim2.new(0, 6, 0, 6)
+gridLayout.FillDirectionMaxCells = 3
+gridLayout.SortOrder = Enum.SortOrder.LayoutOrder
+gridLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+gridLayout.Parent = gridFrame
+
+local hoveredName = nil
+local selectedGhostName = nil
+local ghostButtonMap = {}
+
+local HOVER_COLOR = Color3.fromRGB(80, 100, 140)
+local DEFAULT_COLOR = Color3.fromRGB(30, 30, 40)
+local SELECTED_COLOR_UI = Color3.fromRGB(52, 78, 58)
+
+local function getCurrentSelectedName()
+	-- read Evidence tab state as source of truth
+	for _, btn in ipairs(getAllGhostButtonsForSelection()) do
+		local c = btn.BackgroundColor3
+		local isSel = (math.abs(c.R - 52/255) < 0.02 and math.abs(c.G - 78/255) < 0.02 and math.abs(c.B - 58/255) < 0.02)
+			and math.abs(btn.BackgroundTransparency - 0.25) < 0.05
+		if isSel then return btn.Name end
+	end
+	return selectedGhostName
+end
+
+local function refreshHoverHighlights()
+	local sel = getCurrentSelectedName()
+	for name, btn in pairs(ghostButtonMap) do
+		if name == hoveredName then
+			btn.BackgroundColor3 = HOVER_COLOR
+			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		elseif name == sel then
+			btn.BackgroundColor3 = SELECTED_COLOR_UI
+			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		else
+			btn.BackgroundColor3 = DEFAULT_COLOR
+			btn.TextColor3 = Color3.fromRGB(210, 210, 225)
+		end
+	end
+end
+
+local function clearHoverButtons()
+	for _, btn in pairs(ghostButtonMap) do
+		btn:Destroy()
+	end
+	ghostButtonMap = {}
+	hoveredName = nil
+end
+
+local function buildHoverButtons()
+	clearHoverButtons()
+	selectedGhostName = getCurrentSelectedName()
+	local names = getGhostNames()
+	table.sort(names)
+	for idx, name in ipairs(names) do
+		local btn = Instance.new("TextButton")
+		btn.Name = name
+		btn.BackgroundColor3 = (name == selectedGhostName) and SELECTED_COLOR_UI or DEFAULT_COLOR
+		btn.BorderSizePixel = 0
+		btn.AutoButtonColor = false
+		btn.Font = Enum.Font.Gotham
+		btn.TextSize = 14
+		btn.TextColor3 = (name == selectedGhostName) and Color3.fromRGB(255,255,255) or Color3.fromRGB(210, 210, 225)
+		btn.Text = name
+		btn.LayoutOrder = idx
+		btn.Parent = gridFrame
+
+		local bc = Instance.new("UICorner")
+		bc.CornerRadius = UDim.new(0, 6)
+		bc.Parent = btn
+
+		local bs = Instance.new("UIStroke")
+		bs.Color = Color3.fromRGB(70, 70, 90)
+		bs.Transparency = 0.5
+		bs.Thickness = 1
+		bs.Parent = btn
+
+		btn.MouseEnter:Connect(function()
+			hoveredName = name
+			refreshHoverHighlights()
+		end)
+		btn.MouseLeave:Connect(function()
+			if hoveredName == name then
+				hoveredName = nil
+				refreshHoverHighlights()
+			end
+		end)
+
+		ghostButtonMap[name] = btn
+	end
+	-- auto-size container height based on rows (3 cols, bigger)
+	local rows = math.ceil(#names / 3)
+	local needed = 32 + rows * 38 + 16
+	container.Size = UDim2.new(0, 540, 0, math.clamp(needed, 110, 480))
+end
+
+-- PhotoSubject detection frame (right of HoverContainer)
+local PHOTO_TARGETS = {"Cursed Object", "Boo-Boo Doll", "Ghost", "Burning Crucifix"}
+local LIGHT_RED = Color3.fromRGB(255, 120, 120)
+local DONE_GREEN = Color3.fromRGB(144, 238, 144)
+local photoLabels = {}
+
+local photoFrame = Instance.new("Frame")
+photoFrame.Name = "PhotoCheckFrame"
+photoFrame.AnchorPoint = Vector2.new(0, 0.5)
+photoFrame.Position = UDim2.new(0.5, 282, 0.385, 0) -- 270 (half container) + 12 gap
+photoFrame.Size = UDim2.new(0, 180, 0, 138)
+photoFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+photoFrame.BackgroundTransparency = 0.15
+photoFrame.BorderSizePixel = 0
+photoFrame.Visible = false
+photoFrame.Parent = gui
+
+local pCorner = Instance.new("UICorner")
+pCorner.CornerRadius = UDim.new(0, 10)
+pCorner.Parent = photoFrame
+
+local pStroke = Instance.new("UIStroke")
+pStroke.Color = Color3.fromRGB(120, 90, 200)
+pStroke.Thickness = 1
+pStroke.Transparency = 0.3
+pStroke.Parent = photoFrame
+
+local pTitle = Instance.new("TextLabel")
+pTitle.Name = "Title"
+pTitle.Size = UDim2.new(1, 0, 0, 28)
+pTitle.BackgroundTransparency = 1
+pTitle.Text = "Photo Check"
+pTitle.TextColor3 = Color3.fromRGB(120, 90, 200)
+pTitle.Font = Enum.Font.GothamBold
+pTitle.TextSize = 13
+pTitle.Parent = photoFrame
+
+local pList = Instance.new("Frame")
+pList.Name = "List"
+pList.Size = UDim2.new(1, -10, 1, -32)
+pList.Position = UDim2.new(0, 5, 0, 28)
+pList.BackgroundTransparency = 1
+pList.Parent = photoFrame
+
+local pLayout = Instance.new("UIListLayout")
+pLayout.Padding = UDim.new(0, 4)
+pLayout.SortOrder = Enum.SortOrder.LayoutOrder
+pLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+pLayout.Parent = pList
+
+for idx, name in ipairs(PHOTO_TARGETS) do
+	local lbl = Instance.new("TextLabel")
+	lbl.Name = name
+	lbl.Size = UDim2.new(1, 0, 0, 22)
+	lbl.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+	lbl.BackgroundTransparency = 0.25
+	lbl.BorderSizePixel = 0
+	lbl.Text = "  " .. name
+	lbl.TextColor3 = LIGHT_RED
+	lbl.Font = Enum.Font.Gotham
+	lbl.TextSize = 12
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.LayoutOrder = idx
+	lbl.Parent = pList
+	local lc = Instance.new("UICorner")
+	lc.CornerRadius = UDim.new(0, 6)
+	lc.Parent = lbl
+	photoLabels[name] = lbl
+end
+
+local function getFootageRoot()
+	local pg = LocalPlayer:FindFirstChild("PlayerGui")
+	if not pg then return nil end
+	local j = pg:FindFirstChild("Journal")
+	if not j then return nil end
+	local bg = j:FindFirstChild("Background")
+	local mc = bg and bg:FindFirstChild("MainContent")
+	local main = mc and mc:FindFirstChild("Main")
+	local others = main and main:FindFirstChild("Others")
+	local contents = others and others:FindFirstChild("Contents")
+	local frames = contents and contents:FindFirstChild("Frames")
+	if not frames then return nil end
+	-- current layout: Footage lives under the Media tab
+	local media = frames:FindFirstChild("Media")
+	local footage = media and media:FindFirstChild("Footage")
+	if footage then return footage end
+	-- legacy layout: standalone Footage frame
+	return frames:FindFirstChild("Footage")
+end
+
+local function isPhotoSubjectDetected(target)
+	local footage = getFootageRoot()
+	if not footage then return false end
+	local lowered = string.lower((target:gsub("^%s+", ""):gsub("%s+$", "")))
+	-- also handle typo "Crused" -> "Cursed"
+	if lowered == "crused object" then lowered = "cursed object" end
+	for _, row in ipairs(footage:GetChildren()) do
+		if row.Name:find("Row") then
+			for _, pf in ipairs(row:GetChildren()) do
+				if pf.Name:find("PhotoFrame") then
+					local subj = pf:FindFirstChild("Photo")
+						and pf.Photo:FindFirstChild("PhotoDetailLayers")
+						and pf.Photo.PhotoDetailLayers:FindFirstChild("Top")
+						and pf.Photo.PhotoDetailLayers.Top:FindFirstChild("PhotoSubject")
+					if subj and subj:IsA("TextLabel") then
+						local txt = string.lower(((subj.Text or ""):gsub("^%s+", ""):gsub("%s+$", "")))
+						if txt ~= "" and txt == lowered then
+							return true
+						end
+					end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function updatePhotoLabels()
+	for _, target in ipairs(PHOTO_TARGETS) do
+		local lbl = photoLabels[target]
+		if lbl then
+			local done = isPhotoSubjectDetected(target)
+			lbl.TextColor3 = done and DONE_GREEN or LIGHT_RED
+		end
+	end
+end
+
+local function showHoverUI()
+	buildHoverButtons()
+	updatePhotoLabels()
+	container.Visible = true
+	photoFrame.Visible = true
+	refreshHoverHighlights()
+end
+
+local function hideHoverUI()
+	container.Visible = false
+	photoFrame.Visible = false
+	hoveredName = nil
+end
+
+_G.SGC.gui = gui
+_G.SGC.container = container
+_G.SGC.photoFrame = photoFrame
+_G.SGC.photoLabels = photoLabels
+_G.SGC.updatePhotoLabels = updatePhotoLabels
+_G.SGC.isPhotoSubjectDetected = isPhotoSubjectDetected
+_G.SGC.showHoverUI = showHoverUI
+_G.SGC.hideHoverUI = hideHoverUI
+
+-- wrap selectGhost to track selected for hover highlights (needs container/refresh in scope)
+do
+	local _prev = _G.SGC.selectGhost
+	_G.SGC.selectGhost = function(name)
+		local ok, nm = _prev(name)
+		if ok then selectedGhostName = nm else selectedGhostName = nil end
+		if container.Visible then refreshHoverHighlights() end
+		return ok, nm
+	end
+end
+
+-- auto-update photo labels while UI is visible + hook PhotoSubject changes
+do
+	-- poll every 0.35s when visible
+	task.spawn(function()
+		while gui.Parent do
+			task.wait(0.35)
+			if photoFrame.Visible then
+				updatePhotoLabels()
+			end
+		end
+	end)
+	-- connect to existing subjects so instant update without waiting poll
+	local footage = getFootageRoot()
+	if footage then
+		for _, row in ipairs(footage:GetChildren()) do
+			if row.Name:find("Row") then
+				for _, pf in ipairs(row:GetChildren()) do
+					if pf.Name:find("PhotoFrame") then
+						local subj = pf:FindFirstChild("Photo")
+							and pf.Photo:FindFirstChild("PhotoDetailLayers")
+							and pf.Photo.PhotoDetailLayers:FindFirstChild("Top")
+							and pf.Photo.PhotoDetailLayers.Top:FindFirstChild("PhotoSubject")
+						if subj then
+							subj:GetPropertyChangedSignal("Text"):Connect(function()
+								if photoFrame.Visible then updatePhotoLabels() end
+							end)
+						end
+					end
+				end
+			end
+		end
+		-- also watch new rows/frames added later (e.g., photo taken)
+		footage.DescendantAdded:Connect(function(desc)
+			if desc.Name == "PhotoSubject" then
+				task.wait(0.1)
+				if photoFrame.Visible then updatePhotoLabels() end
+				desc:GetPropertyChangedSignal("Text"):Connect(function()
+					if photoFrame.Visible then updatePhotoLabels() end
+				end)
+			end
+		end)
+	end
+end
+
+-- Hold RMB logic (0.1s to unlock + show UI, release to select hovered)
+local holdTime = 0
+local isHolding = false
+local isUnlocked = false
+
+_G.SGC.inputBeganConn = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		isHolding = true
+		holdTime = 0
+	end
+end)
+
+_G.SGC.inputEndedConn = UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		-- on release: if unlocked and hovering a ghost, select it
+		if isUnlocked and hoveredName then
+			_G.SGC.selectGhost(hoveredName)
+		end
+		isHolding = false
+		isUnlocked = false
+		holdTime = 0
+		_G.freemouse = false
+		hideHoverUI()
+		-- re-lock cursor for gameplay
+		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
+		end
+		if UserInputService.MouseIconEnabled == false then
+			UserInputService.MouseIconEnabled = true
+		end
+	end
+end)
+
+_G.SGC.renderConn = RunService.RenderStepped:Connect(function(dt)
+	if isHolding then
+		holdTime = holdTime + dt
+		if holdTime >= 0.1 and not isUnlocked then
+			isUnlocked = true
+			showHoverUI()
+		end
+	end
+
+	if isUnlocked then
+		_G.freemouse = true
+		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end
+		if not UserInputService.MouseIconEnabled then
+			UserInputService.MouseIconEnabled = true
+		end
+	else
+		_G.freemouse = false
+	end
+end)
+
+-- Watch Evidence tab selection so manual clicks sync label (+ keep journal sync)
+local SEL_COLOR = Color3.fromRGB(52, 78, 58)
+local SEL_TRANS = 0.25
+local DEF_COLOR = Color3.fromRGB(25, 25, 25)
+local DEF_TRANS = 0.2
+
+local function isSelected(btn)
+	local c = btn.BackgroundColor3
+	local colorMatch = (math.abs(c.R - SEL_COLOR.R) < 0.02 and math.abs(c.G - SEL_COLOR.G) < 0.02 and math.abs(c.B - SEL_COLOR.B) < 0.02)
+	local transMatch = math.abs(btn.BackgroundTransparency - SEL_TRANS) < 0.05
+	return colorMatch and transMatch
+end
+
+local function watchTemplate(template)
+	if not template:IsA("ImageButton") then return end
+	local function checkSelection()
+		if isSelected(template) then
+			local buttons = getAllGhostButtonsForSelection()
+			for _, c in ipairs(buttons) do
+				if c ~= template then
+					c.BackgroundColor3 = DEF_COLOR
+					c.BackgroundTransparency = DEF_TRANS
+				end
+			end
+			selectedGhostName = template.Name
+			updateSelectedLabel(template.Name)
+			if container.Visible then refreshHoverHighlights() end
+		else
+			local stillSelected = nil
+			for _, c in ipairs(getAllGhostButtonsForSelection()) do
+				if isSelected(c) then
+					stillSelected = c.Name
+					break
+				end
+			end
+			selectedGhostName = stillSelected
+			updateSelectedLabel(stillSelected or "")
+			if container.Visible then refreshHoverHighlights() end
+		end
+	end
+	template:GetPropertyChangedSignal("BackgroundColor3"):Connect(checkSelection)
+	template:GetPropertyChangedSignal("BackgroundTransparency"):Connect(checkSelection)
+	task.defer(checkSelection)
+end
+
+local function watchAllTemplates()
+	for _, c in ipairs(getAllGhostButtonsForSelection()) do
+		watchTemplate(c)
+	end
+end
+
+watchAllTemplates()
+
+local evidenceFrame = getGhostSelectionFrame()
+if evidenceFrame then
+	evidenceFrame.ChildAdded:Connect(function(child)
+		if child:IsA("ImageButton") then
+			watchTemplate(child)
+		end
+	end)
+end
+
+print("B4")
